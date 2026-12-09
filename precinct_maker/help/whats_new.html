@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>What's new in COMELEC Cagayan QGIS 1.3.0-beta9</title>
+<style>
+body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1b1b1b; }
+h1 { color: #0b3d91; font-size: 15pt; margin-bottom: 2px; }
+h2 { color: #0b3d91; font-size: 12pt; margin-top: 14px; border-bottom: 1px solid #c9d3e6; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #cccccc; padding: 3px 6px; vertical-align: top; }
+th { background-color: #eef2f8; }
+</style>
+</head>
+<body>
+<h1>What's new in 1.3.0-beta9</h1>
+<h2>New in 1.3.0-beta9: update the map from the POP</h2>
+<ul>
+<li><b>Import POP</b> now shows <b>What will change on the map</b> before anything is written: voters, spin-offs,
+clustered numbers and voting centers, old to new; the new numbers to draw; the final precincts and the numbers no
+longer in the POP; and what needs your decision. Each group has its count. A number whose barangay is not on the
+map, whose barangay code and name disagree, or that has no barangay is not among the numbers to draw: it is listed
+under <b>Needs your decision</b>, in the words of <b>Needs your attention</b>.</li>
+<li>The button says what it will do: <b>Import</b>, <b>Update the map from this POP</b>, or <b>Nothing to update</b>
+when the map already has this POP. When the map has this POP's numbers but step 3 names another file, it reads
+<b>Nothing to update: use this file</b>: step 3 then names this file, and nothing on the map is written. One Undo
+takes the whole update back.</li>
+<li><b>The POP wins everywhere</b>, and an update <b>never moves, adds, deletes or renumbers a precinct</b>. A final
+(locked) precinct takes the POP's values and stays final, and 4 Check does not count that as a change by hand. A
+number the new POP no longer has loses its voters and keeps its territory: merge it into a neighbour, or delete it. It gives the neighbour only its
+land: no voters, established precinct or cluster, and the neighbour's POP values stay as they are. When it has no
+neighbour in its barangay (for example the barangay's only precinct), <b>Delete</b> removes it; the map shows it
+hatched in red before you confirm. The message says what the POP has there: a number still to draw (an amendment
+that renumbered it), or none. When the barangay has other precincts, it says how to give the land to one of them
+instead: merge it into that precinct, and only its land joins. One Undo takes it back. A
+number the POP puts in another barangay is not filled, and is listed under <b>Needs your decision</b>.</li>
+<li>A value typed by hand is replaced by the POP's and listed; <b>Undo</b> brings it back.</li>
+<li>Barangays are matched by their <b>PSGC code</b> first, then by name, by the same rule in Import POP, Check POP
+file and Start a town. A code that is not on the map is never matched by its name.</li>
+<li>When a barangay's numbers look renumbered (2 or more gone and 2 or more new, at least half of those drawn), the
+window says <b>This POP looks renumbered</b>, and the update asks first, with <b>Cancel</b> as the default. Nothing
+is renumbered for you.</li>
+<li>When the POP has <b>no rows for some barangays that have drawn precincts</b>, it may be only part of the town's
+POP. The window lists them first, and the update asks <b>Update anyway?</b>, naming the first few, with
+<b>Cancel</b> as the default: Cancel writes nothing. The question says what happens to each precinct drawn there
+if you update: one whose number the POP does not have loses its voters, keeps its territory and is listed under
+<b>Needs your attention</b>; one whose number the POP puts in another barangay, or in one that is not on the map, or
+whose barangay code and name in the POP point to two barangays, is not filled, keeps its values and is listed under
+<b>Needs your decision</b>, with that reason. Undo brings them back. When both questions apply, you see both before
+anything is written.</li>
+<li>A file with something to fix first is refused, and nothing is written, not even unsaved changes. A file with no
+column for clustered numbers leaves the clustered numbers as they are.</li>
+<li><b>Needs your attention</b>, a box at the top of the panel, lists in every step the POP precincts still
+to draw (after a first import, all of them; after an amended POP, the new ones say how to draw them: change the
+neighbouring territories, or split one mother precinct), the numbers no longer in the POP, the POP rows with no
+barangay (add it in the POP, then import again), and the precincts whose barangay is not on the map or whose barangay code and
+name disagree in the POP. Each entry says what to do and has its own <b>Show</b>; past a few entries the list scrolls,
+so the box stays small. An entry goes once it is done.</li>
+<li>Step 3 shows <b>POP in this town</b>, with the file and the date it was loaded. Double-click a barangay in the
+table to draw in it. <b>Renumber precincts</b> keeps the file named, and <b>Undo</b> of an update puts back the file
+named before it; a number new in the POP stays <i>new in the POP</i> until it is drawn.</li>
+<li><b>Save a blank POP sheet...</b> gives a CSV with the POP's columns and your town's barangays, to fill in
+Excel.</li>
+</ul>
+<h2>Also in 1.3.0-beta9: fixes for QGIS 3.34 and Windows</h2>
+<ul>
+<li>The add-on's panel opens on <b>QGIS 3.34</b>. Before, QGIS 3.34 closed without warning as the panel opened.</li>
+<li><b>Comment for the AI</b> works on QGIS 3.34. Before, a comment could not be saved on a map that had none yet.</li>
+<li>After a split, the precinct keeps a real half. Before, when the line slipped back across the boundary near its
+start, the precinct could be left as the sliver, and both halves took new numbers. This was seen on QGIS 3.34, and
+QGIS 4.4 could do it too.</li>
+<li><b>Ask the AI</b> shows its answers with their bold text and their map links on QGIS 3.34. Before, it showed
+raw <code>**</code> marks and no map links.</li>
+<li>After <b>Undo</b>, every precinct can still be split on QGIS 3.34. Undo now puts each territory back exactly.
+Before, it put territories back rounded by a hair, and on QGIS 3.34 that could leave one that QGIS would not split.</li>
+<li>Step <b>4 Check</b> fits the panel of a 1366&times;768 laptop on QGIS 3.34: the long tick box text wraps. Before,
+the step needed scrolling sideways.</li>
+<li><b>Start all</b> on Windows no longer leaves a half-made town folder (<code>.part</code>) behind.</li>
+<li>Step <b>4 Check</b> on QGIS 3.34 no longer shows <i>Find hairline gaps along boundaries narrower than</i>: that
+check needs QGIS 3.36 or newer. The report still says it was not checked.</li>
+</ul>
+<h2>Also in 1.3.0-beta9: more fixes</h2>
+<ul>
+<li><b>Ask the AI</b>: in an answer, only the add-on's map links can be clicked. A web address the AI writes is shown
+but does not open; when the AI gives the link a name, its address follows the name (<i>the resolution
+(https://...)</i>). No picture is loaded from the internet or a shared folder: the answer says <i>[picture not
+shown]</i>. HTML the AI writes is shown as written, and the mouse resting on a map link shows no tip of the AI's
+words.</li>
+<li>What the AI writes is shown as written everywhere: in QGIS's message bar while it works, proposes or finishes,
+and in <b>Approve</b>'s box. So is any text that comes from your files (the POP, CSVs, the map file's fields) in the
+panel's tips, questions and messages, and in QGIS's message bar and log. Before, text that looked like a web page
+could show as one there, with links that opened when clicked.</li>
+<li>A right-click on a barangay line, between precincts of two barangays, no longer offers <i>Merge</i>: the merge
+refuses precincts of two barangays.</li>
+<li>A split no longer takes land from a small precinct next door that has the same number.</li>
+<li>The advice for a precinct the POP dropped that is alone in its barangay names a precinct the merge can take it
+into: one marked final only when no other will do, and then it says to unlock it first. It says the land joins that
+precinct as a separate piece, joined on where the two meet, or in one piece where one is drawn over the other, and
+the merge names any voters typed on it. A POP number of the barangay that is drawn
+in another barangay is no longer called <i>still to draw</i>.</li>
+<li><b>Undo</b> puts street blocks back exactly, also a block you changed by hand with QGIS's tools. Before, such a
+block came back rounded by a hair.</li>
+</ul>
+<h2>New in 1.3.0-beta8: Start a town</h2>
+<ul>
+<li><b>Start a town...</b> is the first thing in step 1 Setup. Point it at the folder with your files: the barangay map, the POP files, roads and DepEd schools. It finds them by what is inside them, not by their names, and lists what it found and what it did not use. Your files are only read, never changed.</li>
+<li><b>Check my files</b> runs by itself before anything is made. It shows <b>FIX FIRST</b>, <b>PLEASE CHECK</b> and <b>GOOD TO KNOW</b>, as Check POP file does, and says how each barangay's temporary territories will be made. If a file changes after the check, it checks again.</li>
+<li><b>Make my town map</b> makes the map file with every barangay, the POP and the roads, and draws <b>TEMPORARY</b> precinct territories: one per mother precinct, along the streets where there are roads, each sized to its share of the POP voters. Fixed rules do it: no AI and no internet. The same files always give the same territories.</li>
+<li>Each temporary territory's REMARKS starts with <b>TEMPORARY DRAFT</b>. Move its lines to the real streets, creeks and sitio lines in 2 Draw. A barangay the rules cannot divide is left for you to draw (<b>Still to draw</b>).</li>
+<li>A voting center is placed only where exactly one DepEd school in its barangay has the POP's name. The others are listed for you to place: a wrong pin is worse than none.</li>
+<li><b>Stop</b> leaves nothing behind, and a map file already in the folder is never replaced.</li>
+<li><b>Start all</b>, for the provincial office: choose <b>Every town of the province</b>. Every town is checked. A town with something to fix first is skipped and named; every other town gets its own kit folder, the same kit as Cagayan's (the how-to, town map and barangay worksheets PDFs, the map file and its QGIS project, the town's POP, the add-on, and a ZIP of the folder). <code>Start_report.csv</code> lists every town. Start all again carries on where it stopped.</li>
+<li><b>Import POP</b> joins barangays by their PSGC code when the POP has one, and refuses the POP of another town (nothing is changed).</li>
+<li>The old Setup boxes are still there, folded under <b>Choose the files myself</b>.</li>
+</ul>
+<h2>New in 1.3.0-beta7: the barangay atlas</h2>
+<ul>
+<li>Step 5 starts with a new box, <b>Barangay atlas</b>: one PDF with a page for each barangay, made with one button. Choose <b>Where</b>: all barangays, one, or <b>Choose several barangays...</b>. A barangay with no precincts drawn yet gets no page, and the atlas names it.</li>
+<li><b>Check first</b> lists what each page would get wrong or leave empty, in a window beside the map, with the three levels <b>FIX FIRST</b>, <b>PLEASE CHECK</b> and <b>GOOD TO KNOW</b>. <b>Show me where</b> zooms to the problem. It changes no precinct and no POP. The panel shows only the counts: <i>Checked 14:32: 17 ready, 3 to fix first.</i></li>
+<li><b>Make the atlas</b> checks again. When a barangay has a FIX FIRST problem, it asks: <b>Go and fix it</b>, <b>Leave it out</b>, or <b>Make it marked DRAFT</b>. A DRAFT page has a red <b>DRAFT - NOT FINAL</b> band above its map, and the file name ends in <code>_DRAFT</code>.</li>
+<li>A long precinct table continues on the next page; Check first says which barangays print on 2 or 3 pages. Without internet, it offers to leave the basemap out.</li>
+<li><b>Stop</b> deletes the half-made file. A PDF that is open in a viewer is not replaced: the new one is saved with <b>(2)</b> in its name.</li>
+<li>The PDFs are in the <code>maps\atlas</code> folder of your town folder, at 150 dpi, with the text kept as text.</li>
+<li><b>Titles only</b> on every map: <i>Prepared by</i> and <i>Noted by</i> each have a line to sign by hand, with the title under it. No name is printed. A name typed in an earlier version is no longer printed (it is not deleted).</li>
+<li>The older layouts (<b>Create layouts</b>, <b>Open layout designer</b>, <b>Export PDFs</b>) are unchanged, in the folded group <b>Other maps (for experts)</b>.</li>
+</ul>
+<h2>New in 1.3.0-beta6: Check POP file</h2>
+<ul>
+<li><b>Check POP file...</b> (step 3 Voters, and 1 Setup, even before a workspace is open) reads a POP file and tells you if it can be used. Nothing on your map changes.</li>
+<li>The answer is one of three: <b>GOOD TO USE</b>, <b>CAN BE USED - n to check</b> or <b>CANNOT BE USED YET - n to fix first</b>. Each problem names its row, as Excel numbers it (the header is row 1), and says what to do.</li>
+<li>Three levels, always written in words: <b>FIX FIRST</b> (a wrong number would be written without a warning, for example the same precinct number on two rows), <b>PLEASE CHECK</b> (usable, but look at it: for example more than 200 voters, or a missing spin-off letter) and <b>GOOD TO KNOW</b> (nothing to do).</li>
+<li><b>Save problem list...</b> saves the problems as a file you can open in Excel. It holds row numbers, precinct numbers and barangay names, never a voter's name.</li>
+<li><b>Import POP</b> now checks the file first. While something is marked FIX FIRST, <b>Import</b> stays off: fix the file in Excel, save it and press <b>Check again</b>. Over 200 voters or a missing spin-off letter only ask you to check; the import still goes ahead.</li>
+<li>The <b>Columns</b> tab has a new choice, <b>Barangay PSGC</b>, and opens by itself when the file has no precinct number column.</li>
+<li>An office can also check many files at once from a terminal: <code>python3 -I precinct_maker/pop_check.py FILE...</code></li>
+</ul>
+<h2>New in 1.3.0-beta5: fixes</h2>
+<ul>
+<li><b>Make maps</b> and <b>Export PDFs</b> no longer close QGIS 4.4 without warning. QGIS 4.4 has a fault that the location map and the Chapter 7 barangay map set off; the add-on now styles those maps another way. The maps look the same as before.</li>
+</ul>
+<h2>New in 1.3.0-beta4: fixes</h2>
+<ul>
+<li><b>Import POP</b> no longer copies another barangay's voters. A precinct whose number the POP gives to another barangay keeps its own voters and voting center and is listed under <i>Barangay differs between POP and map</i>: give it a number of its own barangay.</li>
+<li><b>Ask the AI</b> says so when the AI service has been silent for a minute: the internet may be slow. It keeps trying; press <b>Stop</b> and ask again later if it takes too long.</li>
+<li><b>Ask the AI</b> gives a new precinct the number the add-on would give it (the barangay's next POP number, else the town's next after the POP), never a number of another barangay.</li>
+</ul>
+<h2>New in 1.3.0-beta3: Ask the AI, questions about your map</h2>
+<p>A new panel, <b>Ask the AI</b>, beside the add-on's panel (a tab; or <b>Ask the AI</b> on the toolbar). Ask in plain
+words; the AI reads the map, the published POP and the manuals, and <b>changes nothing</b>.</p>
+<table>
+<tr><th></th><th>What you get</th></tr>
+<tr><td><b>Ask</b></td><td>Type and press Enter, or press a suggested question. The barangay and precinct chosen in 2
+Draw go with it.</td></tr>
+<tr><td><b>While it works</b></td><td>What the AI is doing (<i>Reading Linao East&hellip;</i>), the seconds, and
+<b>Stop</b>. The answer appears as it is written.</td></tr>
+<tr><td><b>The answer</b></td><td>Lists and tables, each figure with its source. Precinct numbers, barangays and voting
+centers are links that zoom to them on the map; <b>Show on map</b> outlines everything the answer is about.</td></tr>
+<tr><td><b>A change</b></td><td>The AI says what it would change; <b>Make this a comment</b> opens the comment window
+with it written in. Then Propose and Approve, as usual.</td></tr>
+<tr><td><b>Saved</b></td><td>In the workspace: the conversations travel with it. On an EO's laptop the question waits
+for the PES office (<b>Answer them now</b> there).</td></tr>
+<tr><td><b>Comments</b></td><td>A second view: every comment on the map with its replies; Zoom to, Review, Send to
+the AI.</td></tr>
+<tr><td><b>AI companion settings</b></td><td><i>Map knowledge</i>: <b>Build...</b> from the training data (29 towns,
+820 barangays, roads, DepEd schools, the published POPs), on the PES office computer.</td></tr>
+</table>
+<h2>New in 1.3.0-beta2: a precinct's voting center, from your whole city/municipality</h2>
+<p>A precinct may vote at a school that stands in another barangay (Linao East votes at Linao Elementary School, which
+stands in Linao Norte), and a big barangay may have two voting centers.</p>
+<table>
+<tr><th></th><th>Before</th><th>Now</th></tr>
+<tr><td><b>Edit attributes</b>, Voting center</td><td>Only the voting centers of the precinct's own barangay.</td>
+<td>Every voting center of your city/municipality (or district), with the barangay where it stands. Type any part of
+the name to find it.</td></tr>
+<tr><td><b>Right-click a precinct</b></td><td>&ndash;</td>
+<td><b>Change voting center...</b>: a search box, where each school stands, its precincts and voters; one Undo. Or
+type <i>0213A votes at norte high</i>.</td></tr>
+<tr><td><b>A voting center the POP does not give</b></td><td>&ndash;</td>
+<td>A strong warning first: <b>THE MAP AND THE POP WILL DISAGREE</b> (Cancel is the default). 4 Check keeps warning
+until the POP is corrected and imported again, or the map is set back.</td></tr>
+<tr><td><b>4 Check</b></td><td>"Not on the map (add its point in this barangay)" when the school stands in another
+barangay.</td>
+<td>A note: <i>Votes at LINAO ELEMENTARY SCHOOL, which stands in Linao Norte</i>. A POP school with no point yet:
+add it where it stands.</td></tr>
+<tr><td><b>Import POP</b></td><td>The map's voting center was kept.</td>
+<td>The POP wins: every change is listed, and one Undo reverses the import. A spin-off that votes at another school is
+kept, printed on the precinct map and noted in 4 Check.</td></tr>
+<tr><td><b>Barangay group</b>, under the barangay</td><td><b>Zoom to it</b> showed the whole barangay only.</td>
+<td>A list: <b>Whole barangay</b> or one of its precincts. A precinct is zoomed to and selected (yellow), so
+<b>3. Split it</b> cuts only that precinct; Whole barangay zooms out and clears it.</td></tr>
+<tr><td><b>3. Split it</b>, when the line slips back across the boundary</td><td>QGIS cut off a sliver (Reyes: 0.23
+m²), which took the next POP number and its voters, so the real new piece got the number after it.</td>
+<td>A sliver (under 100 m², or under 1 m wide) is joined back to the precinct it was cut from; the real piece takes the
+next number. Still one Undo. The message bar says so.</td></tr>
+<tr><td><b>5 Maps</b></td><td>&ndash;</td>
+<td><b>Chapter 7 barangay maps</b>: the manual's atlas, <i>BARANGAY MAP OF ...</i>, one page per barangay (A2), with
+grid, north arrow, scale bar, legend and location map. And <b>Only ... (chosen in 2 Draw)</b>: print one barangay's
+maps again after a change.</td></tr>
+</table>
+<h2>New in 1.3.0-beta: street blocks and drag a boundary (a try-out)</h2>
+<p>Both are optional, per barangay. A barangay without street blocks works exactly as in 1.2.1. Everything is in
+step <b>2 Draw</b>.</p>
+<table>
+<tr><th></th><th>Before</th><th>Now</th></tr>
+<tr><td><b>Street blocks</b></td><td>Land moved as the shape you drew; a careless edit could leave a hairline gap or
+an overlap between precincts.</td>
+<td>Barangay group &rsaquo; <b>Make street blocks for this barangay</b>: each precinct becomes its street blocks joined
+together, and land moves in whole blocks, so precincts never get gaps or overlaps. You see the result first; Undo
+reverses it.</td></tr>
+<tr><td><b>A barangay with street blocks</b></td><td>&ndash;</td>
+<td>The panel says so, with <b>Turn off</b> beside it. Turning off keeps the precincts as they are and removes the
+blocks.</td></tr>
+<tr><td><b>Give land</b> (with street blocks)</td><td>Moved exactly the area you drew.</td>
+<td>Moves each street block whose middle is inside the area. <b>Move boundary</b> explains what to do instead.</td></tr>
+<tr><td><b>Drag a boundary</b></td><td>To move land, you drew around it, then clicked the precinct that receives
+it.</td>
+<td>In a barangay with street blocks: <b>More &#9662;</b> &rsaquo; <b>Drag a boundary</b>, hover the line between two
+precincts, press and drag into the neighbour, release. Each street block you pass changes side; one Undo reverses
+it. Esc or right-click cancels.</td></tr>
+<tr><td><b>Right-click a boundary</b></td><td>Merge the two precincts, or comment for the AI.</td>
+<td>Also <b>Drag this boundary</b>.</td></tr>
+<tr><td><b>While dragging</b></td><td>&ndash;</td>
+<td>A label by the cursor and the message bar say what moves, for example <i>0213A &larr; 3 blocks, 1.20 ha</i>, or,
+with houses known, <i>41 houses (&asymp; 80 voters)</i>.</td></tr>
+<tr><td><b>Move boundary</b> (with street blocks)</td><td>Explained Give land.</td>
+<td>Also names Drag a boundary.</td></tr>
+<tr><td><b>The AI service runs out of credits</b> (PES office computer)</td><td><i>The AI did not answer</i>, for
+each comment in turn.</td>
+<td>It says so, once: <i>the AI service has run out of credits. Add credits at ...</i>, or, with a little credit
+left, <i>turned it away for now ... Try again in two minutes</i>. The comments waiting stay open, to be sent again;
+<b>Test the AI companion</b> says the same.</td></tr>
+<tr><td><b>Give land</b> (fixed, 3 December)</td><td>About one drawn area in five stayed a separate
+piece beside the precinct that received it, and <b>4 Check</b> said <i>Territory is in 2 separate pieces</i>.</td>
+<td>The land joins the precinct that receives it. A piece that really does not touch it is still reported.</td></tr>
+<tr><td><b>Maps</b> (fixed, 4 December)</td><td>The barangay map's precinct table showed two precincts a page,
+because each row carried a long territory description. The <i>SCALE 1:...</i> line touched the scale bar.</td>
+<td>The table lists every precinct with its spin-offs, cluster, voters and voting center on the one page (a very
+large barangay continues on a second page); each precinct's territory is on its precinct map. The scale line
+sits under the bar.</td></tr>
+<tr><td><b>1 Setup</b> (fixed, 4 December)</td><td><i>Your city/municipality</i> was cut off.</td>
+<td>It shows in full.</td></tr>
+</table>
+
+<h2>New in 1.2.1</h2>
+<table>
+<tr><th></th><th>Before</th><th>Now</th></tr>
+<tr><td><b>A precinct deleted by hand</b></td><td><b>Renumber precincts</b> (step 3) waited for it for good: it is in
+the POP but has no territory on the map.</td>
+<td>Merge it into the precinct that took its land: type <i>merge 0215A into 0214A</i>, or press <b>Merge a precinct
+that is not drawn...</b> in Renumber's message (offered when only a few are missing). Its POP voters, established
+precincts and cluster join that precinct; no land moves. You see it first, and <b>Undo</b> reverses it.</td></tr>
+<tr><td><b>Test the AI companion</b> with no workspace open</td><td>An error line, although all was well.</td>
+<td>It says Hermes reached the add-on, and that a workspace is needed only to send comments.</td></tr>
+<tr><td><b>Length of a boundary</b></td><td>The right-click menu could give one length (<i>shares 306 m</i>) and the
+boundary's own label another (<i>278 m</i>).</td>
+<td>One length, the same from either side and on the label.</td></tr>
+</table>
+
+<h2>New in 1.2.0</h2>
+<p>Safer approvals, final precincts, more ways to answer the AI, and a tidier step 2. Everything is in step <b>2
+Draw</b> unless the row says otherwise.</p>
+<table>
+<tr><th></th><th>Before</th><th>Now</th></tr>
+<tr><td><b>Final precincts</b></td><td>Any command, AI proposal or slip of the mouse could change a precinct already
+settled on the ground.</td>
+<td>Right-click a precinct &rsaquo; <b>Lock as final</b> (also in <b>More &#9662;</b>). Commands, buttons, approvals,
+Undo and the AI will not change it; the map shows "(final)" after its number. <b>Unlock...</b> asks why and keeps the
+reason with the date.</td></tr>
+<tr><td><b>Checked on the ground</b></td><td>Marked it checked.</td>
+<td>Also a tick box, <b>Also lock it as final</b> (unticked at first): one step, one Undo.</td></tr>
+<tr><td><b>Hand edits of a final precinct</b></td><td>Nothing warned.</td>
+<td>A message the first time it changes, and <b>4 Check</b> reports it.</td></tr>
+<tr><td><b>Approving an AI proposal</b></td><td>Approve carried out the plan even if the precincts had changed since
+the AI wrote it.</td>
+<td>If they changed, Approve does nothing and says so. The comment is open again, the reason is in its replies, and
+the message has <b>Send to the AI</b> for a new plan.</td></tr>
+<tr><td><b>Answering an AI proposal</b></td><td>Approve or Reject only.</td>
+<td>Also <b>Approve with changes...</b> (change the AI's command, for example the number after <i>into</i>, see what
+it will do, then run yours) and <b>Not an issue</b> (closed, nothing changed: a small grey square pin).
+<b>Reject...</b> asks why; the AI reads your reason.</td></tr>
+<tr><td><b>Replies</b></td><td>One reply line; each new reply replaced the last.</td>
+<td>Every reply, yours and the AI's, is kept in order. Review shows them under the proposal; right-click a pin &rsaquo;
+<b>Show comment and replies</b> shows them without opening Review.</td></tr>
+<tr><td><b>After the last proposal</b></td><td>Review stayed open, empty.</td>
+<td>Review closes itself, and one message says what was done, with <b>Undo</b>.</td></tr>
+<tr><td><b>See the change first</b></td><td>Merge, delete and change number asked in a box with a paragraph of
+text.</td>
+<td>A small window shows what will happen: each precinct's voters now and after, its land, the warnings and what
+happens to the numbers. The map shows the result while it is open: cyan outline for the new territory, red hatching
+for a precinct that disappears, orange for land that moves, the new numbers written on the map. Cancel returns the map
+to where you were.</td></tr>
+<tr><td><b>The comment window</b></td><td>A typed merge was a long paragraph under the text.</td>
+<td>The same table and the map drawing, in the same one window.</td></tr>
+<tr><td><b>Review AI proposals</b></td><td>A plain button; you had to open it to know if anything was waiting. Only a
+proposed area or point was drawn.</td>
+<td>Shows how many proposals wait, for example <i>Review AI proposals (2)</i>, in amber and bold when any do. A
+proposed merge, delete or change of number is drawn on the map too.</td></tr>
+<tr><td><b>What changed</b></td><td>The message said what was done ("Merged 0215A into 0214A ...").</td>
+<td>It also lists every field that changed, in plain words (area, voters, spin-offs, clustered precincts, voting
+center, territory description, checked), then what the check found. The comment's reply says the same.</td></tr>
+<tr><td><b>Fine-tune</b></td><td>Seven buttons, plus two AI buttons under the pins key.</td>
+<td>Five buttons (<b>Give land</b>, <b>Change number</b>, <b>Merge selected</b>, <b>Comment for the AI</b>,
+<b>Review AI proposals</b>) and <b>More &#9662;</b> for Describe territories, Checked on the ground, Lock as final,
+Unlock..., History and the AI companion.</td></tr>
+<tr><td><b>Step 2 groups</b></td><td>Always open; a long page to scroll.</td>
+<td>Fold and open with a click on the title, and remembered. Points and lines and Basemap fold away once precincts are
+drawn. <b>Show the tips again</b> (Guide tab) puts them back as on a new computer.</td></tr>
+<tr><td><b>4 Check</b></td><td>Gaps over 25 m&sup2; and overlaps over 1 m&sup2;.</td>
+<td>Also hairline gaps and thin overlaps along shared boundaries (narrower than 1 m), each one zooming to the exact
+spot. A command's message lists only what is new in the barangay it changed.</td></tr>
+<tr><td><b>Import POP again</b> (3 Voters)</td><td>Merged numbers came back as "still to draw", with their old
+voters.</td>
+<td>Your merges are kept: a merged number stays merged, its voters stay counted in the precinct it was merged into.
+The report says how many merges it kept.</td></tr>
+<tr><td><b>Renumber precincts</b> (3 Voters)</td><td>With a POP, only the map's numbers changed, as unsaved
+edits.</td>
+<td>The POP kept in the workspace follows the new numbers. Both are saved at once, and one <b>Undo</b> puts both back.
+It waits until every POP precinct has its territory, and says which ones are still to draw.</td></tr>
+<tr><td><b>Without a POP</b></td><td>A precinct split off after a merge took a number past the town's highest.</td>
+<td>It takes the number the merge freed in its own barangay.</td></tr>
+</table>
+
+<h2>New in 1.2.0-beta4: the AI companion (PES office computer only)</h2>
+<table>
+<tr><th></th><th>Before</th><th>Now</th></tr>
+<tr><td><b>A comment for the AI</b></td><td>The comment waited (red pin) until someone asked the AI in another
+program.</td>
+<td>On the PES office computer, with Hermes installed: press <b>Send to the AI</b> in the comment window. The pin turns
+purple, <i>AI WORKING</i>, and the AI answers in about a minute.</td></tr>
+<tr><td><b>What the AI does</b></td><td></td>
+<td>It answers questions and rewrites territory descriptions (<b>Undo</b> reverses it). A merge, a new number, land
+for another precinct or a voting-center move comes back as a proposal (orange pin): <b>Review</b> draws the proposed
+area or point on the map, and <b>Approve</b> carries it out as one Undo step. The AI never merges, deletes or approves
+by itself.</td></tr>
+<tr><td><b>Many comments</b></td><td></td>
+<td><b>Send all open comments to the AI</b> (2 Draw &rsaquo; Fine-tune): it answers them one after another.</td></tr>
+<tr><td><b>Settings and test</b></td><td></td>
+<td><b>AI companion...</b>, next to it: the program, the time limit (5 minutes) and <b>Test the AI companion</b>.
+<b>Cancel the AI</b> stops a job, and its comment is open again.</td></tr>
+<tr><td><b>EO laptops</b></td><td colspan="2">Nothing changes: comments stay saved in the workspace for the PES, as
+before.</td></tr>
+</table>
+
+<h2>Fixed in 1.2.0-beta3: merged precinct numbers come back</h2>
+<table>
+<tr><th>Before</th><th>Now</th></tr>
+<tr><td>After a merge or a delete, the next precinct split off in the same barangay got a number far past the POP,
+such as <i>0338A</i>. <b>Change number</b> did not offer the merged numbers.</td>
+<td>A merged-away number stays with its barangay. The next precinct you split off takes the lowest one back
+(after any POP precinct still to draw), and <b>Change number</b> lists it as <i>free: merged into 0211A earlier</i>.
+It has no POP voters: they are counted in the precinct it was merged into.</td></tr>
+</table>
+
+<h2>New in 1.2.0-beta2</h2>
+<p>Fine-tuning precinct territories is now faster, and it works the same way everywhere. Everything below is in step
+<b>2 Draw</b>.</p>
+
+<table>
+<tr><th></th><th>Before (1.1.0)</th><th>Now (1.2.0-beta2)</th></tr>
+<tr><td><b>Typed commands</b></td><td>A merge meant a comment, a wait for the AI, a review and another wait.</td>
+<td>Type <i>merge 214A 215A</i> in the Fine-tune box. A line under the box says what will happen. Press <b>Merge</b>
+(twice: once to run, once to confirm): done in about a second.</td></tr>
+<tr><td><b>One Undo</b></td><td>Two buttons, <i>Undo last edit</i> and <i>Undo last command</i>. You had to know which
+one.</td>
+<td>One <b>Undo</b> at the top of the Draw tab. It always undoes the latest change and says which: <i>Undo: merge 0214A
+into 0215A</i>. A saved change asks once (<b>Undo</b> / <b>Cancel</b>). Each message has its own <b>Undo</b>
+too.</td></tr>
+<tr><td><b>Saving</b></td><td>Some buttons needed <i>Save edits</i>; others saved at once.</td>
+<td>Every fine-tune action saves itself. <i>Save edits</i> is only for drawing. A yellow line, <i>Unsaved changes</i>,
+tells you when drawing changes are not saved yet, with <b>Save</b> and <b>Discard</b>.</td></tr>
+<tr><td><b>Comment for the AI</b></td><td>Up to three windows in a row, and the highlight on the map disappeared.</td>
+<td>One window: what you clicked (still highlighted), your comment, and what will happen. Then <b>Merge now</b>,
+<b>Send to the AI</b> or <b>Cancel</b>.</td></tr>
+<tr><td><b>AI proposals</b></td><td>Approve sent the plan back to the AI, and you waited again.</td>
+<td>When the AI proposes a merge, a delete or a new number, <b>Approve</b> does it at once. Undo reverses it.</td></tr>
+<tr><td><b>History</b></td><td>Nothing showed what was done earlier.</td>
+<td><b>History</b>, beside Undo: the last changes, when, where, what, and what made each one (a button, a typed
+command, the right-click menu, an approved AI proposal, the AI).</td></tr>
+<tr><td><b>Right-click</b></td><td>Only <i>Comment for the AI</i>.</td>
+<td>On a precinct: change number, merge with a neighbour, give land, describe its territory, checked on the ground.
+On a boundary: merge the two. On a pin: approve or reject.</td></tr>
+<tr><td><b>Pins</b></td><td>Told apart by colour only.</td>
+<td>A shape and a word for each: OPEN (red, !), PROPOSAL (orange diamond), APPROVED (blue square), DONE (green,
+tick), CLOSED (grey dot). The key is under <i>Review AI proposals</i>.</td></tr>
+<tr><td><b>Map tools</b></td><td>Nothing said which tool was on.</td>
+<td>A green line says what a click does, with <b>Stop</b>; a short hint follows the cursor.</td></tr>
+</table>
+
+<h2>Commands you can type</h2>
+<table>
+<tr><th>Type</th><th>What happens</th></tr>
+<tr><td><i>merge 214A 215A</i></td><td>The lowest number stays. <i>merge 214A into 215A</i> keeps 215A.</td></tr>
+<tr><td><i>delete 214A</i></td><td>It joins its neighbour: its voters and its land need a precinct.</td></tr>
+<tr><td><i>renumber 213A to 217A</i></td><td>The two precincts swap numbers. The POP data follows the numbers.</td></tr>
+<tr><td><i>describe 215A</i></td><td>Writes its territory description again from the roads around it.</td></tr>
+<tr><td><i>checked 216A gate is the corner</i></td><td>Checked on the ground today, with your note.</td></tr>
+<tr><td><i>give to 217A</i></td><td>Then draw around the land that 217A receives.</td></tr>
+<tr><td><i>undo</i></td><td>The same as the Undo button.</td></tr>
+</table>
+<p>Press <b>?</b> beside the box to see every command with examples.</p>
+
+<h2>Good to know</h2>
+<ul>
+<li>Merges, deletes and number changes show you what will happen, and ask once. Describe, checked and give are done at
+once, because Undo puts them back. Undo itself asks once before it takes back a saved change.</li>
+<li>214A, 0214A and 214 all mean precinct 0214A.</li>
+<li>Streets, directions and sitios are not commands. Write them as a comment for the AI.</li>
+<li>Light-blue tips in the panel explain the new features until you press <b>Got it</b>.</li>
+<li>More in the panel's <b>Guide</b> tab, under "Fine-tune the territories". This window opens again from the
+<b>What's new</b> button there.</li>
+</ul>
+</body>
+</html>

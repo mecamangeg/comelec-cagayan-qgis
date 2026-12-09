@@ -1,0 +1,61 @@
+name: Release
+
+# A version tag (v1.3.0-beta9, v1.3.0, ...) makes the GitHub release with the add-on's ZIP and, once the
+# QGIS_PLUGIN_TOKEN secret exists, uploads the same ZIP to QGIS's plugin list as a new version.
+# The tests run before the tag, on the project's own machine (they need data that is not public).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      QGIS_PLUGIN_TOKEN: ${{ secrets.QGIS_PLUGIN_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches metadata.txt
+        id: meta
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(sed -n 's/^version=//p' precinct_maker/metadata.txt | head -n1)"
+          experimental="$(sed -n 's/^experimental=//p' precinct_maker/metadata.txt | head -n1)"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::The tag says $tag but precinct_maker/metadata.txt says $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "experimental=$experimental" >> "$GITHUB_OUTPUT"
+
+      - name: Build the ZIP
+        run: |
+          zip -r -FS "comelec_cagayan_qgis-${{ steps.meta.outputs.version }}.zip" precinct_maker -x "*/__pycache__/*" "*.pyc"
+          ls -l comelec_cagayan_qgis-*.zip
+
+      - name: Make the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [ "${{ steps.meta.outputs.experimental }}" = "True" ]; then flags="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" "comelec_cagayan_qgis-${{ steps.meta.outputs.version }}.zip" \
+            --title "COMELEC Cagayan QGIS ${{ steps.meta.outputs.version }}" \
+            --notes "Install from QGIS (Plugins › Manage and Install Plugins), or download the ZIP below and use Install from ZIP. What's new is in the add-on's changelog (metadata.txt)." \
+            $flags
+
+      - name: Upload to QGIS's plugin list
+        if: env.QGIS_PLUGIN_TOKEN != ''
+        run: |
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${QGIS_PLUGIN_TOKEN}" \
+            -F "package=@comelec_cagayan_qgis-${{ steps.meta.outputs.version }}.zip" \
+            "https://plugins.qgis.org/plugins/precinct_maker/version/add/api/"
+
+      - name: Say when the upload was skipped
+        if: env.QGIS_PLUGIN_TOKEN == ''
+        run: echo "::notice::No QGIS_PLUGIN_TOKEN secret yet, so the plugin list was not updated."

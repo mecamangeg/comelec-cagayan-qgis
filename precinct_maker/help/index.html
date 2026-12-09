@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>COMELEC Cagayan QGIS Guide</title>
+<style>
+body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1b1b1b; }
+h1 { color: #0b3d91; font-size: 17pt; margin-bottom: 2px; }
+h2 { color: #0b3d91; font-size: 13pt; margin-top: 18px; border-bottom: 1px solid #c9d3e6; }
+h3 { color: #333333; font-size: 11pt; margin-top: 12px; }
+.sub { color: #555555; }
+.law { background-color: #f3f6fb; border-left: 4px solid #0b3d91; padding: 6px; margin: 6px 0; }
+.tip { background-color: #fff8e1; border-left: 4px solid #e8b400; padding: 6px; margin: 6px 0; }
+.warn { background-color: #fdecea; border-left: 4px solid #c62828; padding: 6px; margin: 6px 0; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #cccccc; padding: 3px 6px; vertical-align: top; }
+th { background-color: #eef2f8; }
+code { background-color: #f1f1f1; }
+</style>
+</head>
+<body>
+<a name="top"></a>
+<h1>COMELEC Cagayan QGIS Guide</h1>
+<p class="sub">How to make a COMELEC precinct map in QGIS, step by step, with the rules behind each step.</p>
+
+<p><b>Contents:</b>
+<a href="#overview">What COMELEC Cagayan QGIS does</a> &middot;
+<a href="#setup">1 Setup</a> &middot;
+<a href="#draw">2 Draw</a> &middot;
+<a href="#voters">3 Voters</a> &middot;
+<a href="#check">4 Check</a> &middot;
+<a href="#maps">5 Maps</a> &middot;
+<a href="#ai-companion">The AI companion (PES office)</a> &middot;
+<a href="#law">Legal basis</a> &middot;
+<a href="#numbering">Precinct numbering</a> &middot;
+<a href="#faq">Problems and answers</a> &middot;
+<a href="#about">About</a></p>
+
+<a name="overview"></a>
+<h2>What COMELEC Cagayan QGIS does</h2>
+<p>The COMELEC QGIS Manual teaches how to draw <b>barangay</b> boundaries (Chapter 3), roads (Chapter 4),
+<b>voting centers</b> (Chapter 5) and a barangay map atlas (Chapter 7). COMELEC Cagayan QGIS adds the missing piece:
+the <b>precinct</b> territories inside each barangay, their numbers and voters, a rule check, and the
+printed precinct maps.</p>
+<table>
+<tr><th>Step</th><th>You do</th><th>COMELEC Cagayan QGIS does for you</th></tr>
+<tr><td>1 Setup</td><td>Pick your barangay layer and your city/municipality</td>
+<td>Makes one GeoPackage with all layers, the manual's fields, styles, forms, snapping, EPSG:4326</td></tr>
+<tr><td>2 Draw</td><td>Split each barangay into precincts; place voting centers</td>
+<td>Copies the barangay as the first precinct, numbers new parts, fills barangay names, blocks overlaps</td></tr>
+<tr><td>3 Voters</td><td>Import your Project of Precincts (POP)</td>
+<td>Adds spin-offs, clustered precincts and voters to each territory; proposes numbering per Res. 24-0354</td></tr>
+<tr><td>4 Check</td><td>Press Run checks</td>
+<td>Finds gaps, overlaps, spill-overs, missing precincts, numbering errors, precincts over 200 voters</td></tr>
+<tr><td>5 Maps</td><td>Press Check first, then Make the atlas</td>
+<td>Makes the barangay atlas: one PDF with a page for each barangay. The door maps per precinct and the
+city/municipal map are under <i>Other maps (for experts)</i></td></tr>
+</table>
+
+<div class="tip"><b>Opening this panel.</b> Press the toolbar button <b>COMELEC Cagayan QGIS</b> (blue map icon with
+its name), or use <i>Vector › COMELEC Cagayan QGIS › COMELEC Cagayan QGIS</i>. Press the button again to hide the panel.</div>
+
+<a name="setup"></a>
+<h2>Step 1 &mdash; Set up your workspace</h2>
+<h3 id="start">Start a town (recommended)</h3>
+<ol>
+<li>Put your files in one folder: the barangay map (with its .shp, .shx, .dbf and .prj files), your town's POP file
+(CSV or Excel), and, if you have them, a roads file and the DepEd schools file. Their names do not matter.</li>
+<li>In <b>1 Setup</b>, press <b>Start a town...</b> and choose the folder. The add-on lists what it found.</li>
+<li>Choose your province and town. <b>Check my files</b> runs by itself: <b>FIX FIRST</b> rows must be fixed in the
+file (then press <b>Check again</b>); <b>PLEASE CHECK</b> rows do not stop you. Nothing is made yet.</li>
+<li>Choose where to save and press <b>Make my town map</b>. You get <code>&lt;Town&gt;_Precincts.gpkg</code>,
+<code>&lt;Town&gt;_Precincts.qgz</code> and <code>&lt;Town&gt;_start_report.txt</code>.</li>
+<li>Press <b>Open my map</b>. Every territory is <b>TEMPORARY</b>: its land is sized to its share of the POP voters,
+not to where they live. Move its lines in step 2, then run 4 Check.</li>
+</ol>
+<div class="tip"><b>No AI makes the file.</b> Fixed rules draw the temporary territories: the same files always give
+the same territories, and nothing is sent anywhere. A voting center is placed only where exactly one DepEd school in
+its barangay has the POP's name; the others are listed in the start report for you to place.</div>
+<div class="tip"><b>Start all (provincial office).</b> In <b>Start a town</b>, choose <b>Every town of the
+province</b>. Every town is checked; a town with something to fix first is skipped and named in
+<code>Start_report.csv</code>; every other town gets its own kit folder (<code>EO_Kit_&lt;Town&gt;</code> and its
+ZIP), the same kit as Cagayan's. Press Start all again after a Stop: the towns already made are left as they are.</div>
+<h3>Choose the files myself</h3>
+<ol>
+<li>Load your barangay boundary file in QGIS (for example <code>Cagayan_Brgy.shp</code>).</li>
+<li>In <b>1 Setup</b>, choose it as <i>Barangay boundaries layer</i>. COMELEC Cagayan QGIS recognizes common field names
+(<code>adm4_name</code>, <code>BRGY</code>, <code>adm3_name</code> ...). Check the guesses.</li>
+<li>Choose <b>your city/municipality</b>. The list shows the province too, because many towns share a name.</li>
+<li>Type your district (optional), choose a folder and a basemap, then press <b>Create workspace</b>. (These
+boxes are folded under <b>Choose the files myself</b>: click the title to open them.)</li>
+</ol>
+<p>You get <code>&lt;Town&gt;_Precincts.gpkg</code> (all your data in one file) and
+<code>&lt;Town&gt;_PrecinctMap.qgz</code> (the QGIS project). The GeoPackage holds:</p>
+<table>
+<tr><th>Layer</th><th>What it is</th></tr>
+<tr><td>City/Municipality boundary</td><td>Your area of responsibility (all its barangays merged)</td></tr>
+<tr><td>Barangays</td><td>Copied from your source, with the manual's Chapter 3 fields (REG ... TOT_SIP)</td></tr>
+<tr><td>Precincts</td><td>Mother/original precinct territories: PRC_NO, spin-offs, clustered precinct, territory, voting center, voters</td></tr>
+<tr><td>Voting centers</td><td>Points with the manual's Chapter 5 fields (VC_NAME, VC_NATURE ...)</td></tr>
+<tr><td>Sitios / puroks / landmarks</td><td>Named places that help describe precinct territories</td></tr>
+<tr><td>Roads and streets</td><td>Lines for streets used as precinct boundaries</td></tr>
+</table>
+<div class="tip"><b>Coordinate system.</b> Data is stored in <b>EPSG:4326 - WGS 84</b>, as taught in the manual, so
+your files match your instructor's and colleagues'. Areas and distances in the checks are still computed in
+metres (local UTM zone).</div>
+<div class="tip"><b>Sharing.</b> Send the <code>_Precincts.gpkg</code> file to your Provincial Election Supervisor. The
+styles and forms are stored inside it, so it opens styled even without COMELEC Cagayan QGIS.</div>
+
+<a name="draw"></a>
+<h2>Step 2 &mdash; Draw the precincts</h2>
+<p><b>The groups of step 2</b>, from the top: <b>Barangay</b>, <b>Precincts</b>, <b>Fine-tune</b>, <b>Points and
+lines</b>, <b>Basemap</b>. <b>Undo</b>, <b>Save edits</b> and <b>History</b> stay above them.</p>
+<ul>
+<li>Click a group's title (or the small arrow beside it) to fold it away or open it again. The panel remembers each
+group as you left it, on this computer.</li>
+<li>Once the workspace has precincts, <b>Points and lines</b> and <b>Basemap</b> start folded. Open them when you need
+them; they then stay open until you fold them again.</li>
+</ul>
+<h3>The start-and-split method (recommended)</h3>
+<ol>
+<li>Choose the barangay and press <b>Zoom to it</b>. The list under the barangay zooms to the <b>Whole barangay</b>
+or to one of its precincts: choose a precinct and the map zooms to it and selects it (yellow), so <b>3. Split it</b>
+cuts only that precinct. Choose <b>Whole barangay</b> again to zoom out and clear that selection.</li>
+<li>Press <b>1. Start precincts for this barangay</b>. One precinct (for example <b>0001A</b>) now covers the whole barangay.</li>
+<li>Press <b>2. Select a precinct</b> and click the precinct you want to divide.</li>
+<li>Press <b>3. Split it</b>, then click points along the street, river or sitio line that divides the territory.
+Start and end <i>outside</i> the precinct. Right-click to finish. The new part gets the next precinct number (after <b>Import POP</b>: the barangay's next POP number).
+If the line slips back across the boundary near its start or end, QGIS cuts off a sliver there (under 100 m², or
+under 1 m wide). A sliver is not a precinct: it is joined back to the precinct it was cut from, it takes no number,
+and the message bar says so. Selecting the precinct first (step 2, or the list under the barangay) keeps the cut to
+that precinct.</li>
+<li>Repeat until every piece is one <b>mother/original precinct</b>. Press <b>Save edits</b>.</li>
+</ol>
+<div class="tip"><b>Why split?</b> Because every precinct is cut from the barangay itself, the precincts fill it exactly:
+no gaps, no overlaps, nothing crossing into the next barangay. Snapping is on, and so is topological editing.
+When you move a boundary point with <b>Move boundary</b>, the neighbouring precinct moves with it.</div>
+<div class="warn"><b>Spin-off precincts are not drawn.</b> A spin-off (daughter) precinct such as 0001B holds the
+<i>additional voters residing within the territory of the original precinct</i> (RA 8189 s.6). It shares its
+mother's territory. Draw only 0001A, and list 0001B, 0001C ... under <i>Spin-off precincts</i>
+(the POP import does this for you).</div>
+<h3>Describe each territory</h3>
+<p>Press <b>Edit attributes</b> and click a precinct. Fill in <b>Territory</b> with the streets, street blocks, sitios or
+puroks it covers. The law defines a precinct map in exactly these terms (RA 8189 s.3), and the text is printed
+on the precinct maps. Choose the <b>Voting center</b> from the list: it has every voting center of your
+city/municipality (or district), each with the barangay where it stands, your barangay's first. Type any part of the
+name to find it, for example <i>norte high</i>. A school that stands in another barangay is fine: 4 Check only notes
+it. If you choose a voting center that the POP does not give the precinct, the form warns <b>THE MAP AND THE POP
+DISAGREE</b>; correct the POP and import it again, or set it back.
+For a precinct made of islands, set <b>Type</b> to <i>Island</i> (RA 8189 s.6(a)(2)).</p>
+<a name="finetune"></a>
+<h3>Fine-tune the territories (by hand, by typed command, or ask the AI)</h3>
+<p>For territories already drawn, by you or by the AI. Every fine-tune action works the same way, whether it comes
+from a button, a typed command, the comment window or an AI proposal you approve:</p>
+<ul>
+<li><b>it saves itself</b>: there is nothing more to press;</li>
+<li><b>it says what it did</b>, in the message bar above the map;</li>
+<li><b>one Undo reverses it</b>.</li>
+</ul>
+<p>Merges, deletes and number changes first show what will happen and ask once. The others are done at once,
+because Undo puts them back. A precinct locked as final is left alone by all of them (see
+<a href="#final">Lock a precinct as final</a>).</p>
+
+<p><b>One Undo.</b> The <b>Undo</b> button sits at the top of the Draw tab, next to <b>Save edits</b>. It always
+undoes the most recent change, whatever made it, and its label says which one, for example <i>Undo: merge 0214A into
+0215A</i> or <i>Undo: split of a precinct</i>. When there is nothing to undo it reads <i>Nothing to undo</i>. Press it
+again to go one more step back.</p>
+<ul>
+<li>If you are drawing and have not saved yet (a split, a precinct drawn by hand, a moved boundary, a new point or
+road), Undo first takes back your newest drawing step.</li>
+<li>Otherwise it undoes the last fine-tune action: a button, a typed command, an approved proposal, or a change the
+AI made. This works even after you close and reopen QGIS.</li>
+<li>A saved change is undone only after one question with <b>Undo</b> and <b>Cancel</b>. If you changed the same
+barangay by hand and saved <i>after</i> that action, the question also says so, for example: <i>Your changes to Linao
+East after 'merge 0214A into 0215A' will also be undone.</i></li>
+<li>Ctrl+Z on the map still works while you draw, as in plain QGIS.</li>
+<li>The green message after a fine-tune action has its own <b>Undo</b> button for a few seconds. It is the same Undo
+(the same question first), and it works only while that change is still the newest; after another change it turns
+grey.</li>
+</ul>
+
+<p><b>History: what was changed, and by whom.</b> Press <b>History</b>, beside Save edits (it is also in
+<b>More &#9662;</b>). A window lists the last 30
+changes, newest first: the time, the barangay, what was done (for example <i>Merge 0214A into 0215A</i>) and who or
+what did it: <i>Button</i>, <i>Typed command</i>, <i>Right-click menu</i>, <i>Approved AI proposal</i> or <i>AI</i>.
+Undone changes stay in the list, greyed, with the time they were undone. Its Undo button is the same as the one in
+the panel. Drawing that you saved with <b>Save edits</b> (a split, a precinct drawn by hand, a moved boundary) is not
+listed. Changes made before this version show <i>Not recorded</i> under "By". The window can stay open beside the map:
+it follows every change.</p>
+
+<p><b>When to press Save edits.</b> Only after drawing or typing changes yourself: <b>3. Split it</b>, <b>Draw by
+hand</b>, <b>Move boundary</b>, <b>Edit attributes</b>, and the voting centers, sitios and roads. While such changes are
+not saved, a yellow line shows under Undo, for example <i>Unsaved changes to the precincts: not in the workspace file
+yet</i>, with a <b>Save</b> and a <b>Discard</b> button (Discard asks first). The fine-tune actions below never need
+Save edits.</p>
+
+<p><b>Which tool is on.</b> While a map tool of the panel is on (select, split, draw by hand, move boundary, give
+land, edit attributes, comment for the AI ...), a green line under Undo says what a click does, for example <i>Now:
+Split a precinct. Click from outside the precinct, across it, to outside; right-click to finish.</i> A short hint
+follows the cursor on the map. Press <b>Stop</b> (or Esc) to leave the tool; the map goes back to moving around.</p>
+
+<p><b>The Fine-tune buttons.</b> Under the command box are five buttons, <b>Give land</b>, <b>Change number</b>,
+<b>Merge selected</b>, <b>Comment for the AI</b> and <b>Review AI proposals</b>, and <b>More &#9662;</b> for the
+others. <b>Move boundary</b> is in <i>Precincts</i>, above.</p>
+<ul>
+<li><b>Move boundary</b> (in <i>Precincts</i>, above): drag a shared corner or line; both precincts follow. This is the
+manual's "Modify points". It is a drawing tool: press <b>Save edits</b> when you are done.</li>
+<li><b>Give land</b>: click point by point around the land to move (clicks snap to roads and
+boundaries); right-click to finish; then click the precinct that receives it. It takes the land only from the other
+precincts of the same barangay, so there is never a gap or an overlap.</li>
+<li><b>Change number</b>: click a precinct, then choose one of the barangay's POP numbers from the list; the list shows
+which precinct has each number now, or that it is free (not drawn yet, or merged away earlier). Press <b>Change number</b> and it is done. The precinct that had that number gets the old one; both
+take their own POP data (spin-offs, voters, cluster, voting center).</li>
+<li><b>Merge selected</b>: select two or more touching precincts of one barangay (button 2, Shift-click),
+then merge. The lowest number stays; the others' established precincts become its spin-offs. You see what will happen
+and press <b>Merge</b> (or <b>Cancel</b>). The merged-away numbers stay with the barangay, with or without a POP: the
+next precinct you split off takes the lowest of them back, and <b>Change number</b> lists them as free. They bring no
+POP voters (those are counted in the precinct that took them in). To bring back a merged precinct exactly as it was
+(land, number and voters), use <b>Undo</b> instead.</li>
+<li><b>Comment for the AI</b> and <b>Review AI proposals</b>: see below. <b>Review AI proposals</b> says how many
+proposals wait, for example <i>Review AI proposals (2)</i>, and turns amber and bold when any do. It changes as soon
+as the AI proposes something.</li>
+</ul>
+<p><b>More &#9662;</b> opens a list with the other actions:</p>
+<ul>
+<li><b>Drag a boundary</b> (a barangay with street blocks): hover the line between two precincts, press, drag into
+the neighbour, release. See <a href="#drag">Drag a boundary</a>, below.</li>
+<li><b>Describe territories</b>: writes the territory description of every precinct of the barangay chosen above,
+from the roads around it. Read and correct it in Edit attributes. Final precincts keep theirs.</li>
+<li><b>Checked on the ground</b>: click a precinct you have walked, type a note if you like, and press <b>Mark
+checked</b>; its remarks record the date and your note. Tick <b>Also lock it as final</b> to lock it in the same step
+(one Undo takes both back).</li>
+<li><b>Lock as final</b> and <b>Unlock...</b>: see <a href="#final">Lock a precinct as final</a>, below.</li>
+<li><b>History</b>: the same window as History beside Undo.</li>
+<li><b>Send all open comments to the AI</b> and <b>AI companion settings...</b> (PES office computer): see
+<a href="#ai-companion">The AI companion</a>.</li>
+</ul>
+
+<a name="final"></a>
+<p><b>Lock a precinct as final.</b> When a precinct is settled on the ground, right-click it and choose <b>Lock as
+final</b> (or <b>More &#9662;</b> &rsaquo; <b>Lock as final</b>, then click it). From then on, typed commands, the
+buttons, approved proposals and the AI will not change it, and the map shows <b>(final)</b> after its number. Printed
+maps stay as they are. Locking is done at once; the message has an <b>Undo</b> button. You can also tick <b>Also lock
+it as final</b> when you mark it <b>Checked on the ground</b>, or type <i>lock 215A</i>.</p>
+<ul>
+<li><b>To change a final precinct</b>, right-click it and choose <b>Unlock...</b> (or <b>More &#9662;</b> &rsaquo;
+<b>Unlock...</b>). Type why, for example <i>the barangay captain showed a new boundary</i>. The reason is kept with the
+date. Or type <i>unlock 215A the captain showed a new boundary</i>. Unlocking is not undone with Undo: to make the
+precinct final again, lock it again.</li>
+<li>On a final precinct, the right-click menu shows its changes greyed out, <i>(final: unlock first)</i>, and
+<i>Unlock...</i> in place of <i>Lock as final</i>. A final neighbour is greyed out in the Merge and Give land
+lists.</li>
+<li><b>If a final precinct is changed by hand</b> (with QGIS's own editing tools), a message says so the first time.
+<b>4 Check</b> lists it too: <i>0215A changed after it was locked as final</i>. If it was a slip, Undo takes it back
+before you save. If the change is right, unlock it and lock it again.</li>
+<li><b>Undo and final precincts.</b> Undo will not change a final precinct. If the last change touched a precinct you
+have since locked, Undo tells you to unlock it first.</li>
+<li><b>Renumber precincts</b> (step 3) works on the whole city/municipality and changes final precincts too. Run
+<b>4 Check</b> afterwards: it lists the final precincts that changed, and says what to do for each.</li>
+<li><b>Import POP</b> (step 3) writes the POP's values on final precincts too: <b>the POP wins</b>. Their shapes and
+their final marks stay, the report lists each change, and 4 Check does not count it as a change by hand. One Undo
+puts the values and the final marks back.</li>
+</ul>
+
+<p><b>Right-click on the map</b>: the actions for what is under the cursor, without looking for a button.</p>
+<ul>
+<li><b>Inside a precinct</b>: <i>Change number...</i>, <i>Merge with a neighbour</i> (its neighbours, the longest
+shared boundary first), <i>Give land to a neighbour</i> (then click around the land; right-click to finish),
+<i>Describe its territory</i>, <i>Change voting center...</i> (a search box over every voting center of your
+city/municipality, with where each stands and the precincts and voters already there; one Undo), <i>Checked on the
+ground...</i>, <i>Lock as final</i>, <i>Edit attributes</i>. You can also type <i>0213A votes at norte high</i>. On a
+final precinct, the changes are greyed out and <i>Unlock...</i> takes the place of <i>Lock as final</i>.</li>
+<li><b>On the boundary between two precincts</b>: <i>Merge 0213A and 0217A</i>. On a barangay line, between
+precincts of two barangays, there is no <i>Merge</i>: precincts of two barangays are never merged.</li>
+<li><b>On a voting center</b>: <i>Edit attributes</i>.</li>
+<li><b>On a comment pin</b>: <i>Show comment and replies</i> (the comment and every reply, oldest first) and
+<i>Zoom to</i>; an AI proposal also has <i>Approve...</i>, <i>Reject...</i> (with an optional reason) and <i>Open in
+Review AI proposals</i>. The actions of the precinct under the pin are in a submenu.</li>
+<li>Always, last: <i>Comment for the AI on this...</i></li>
+</ul>
+<p>Each one does what its button does: it saves itself, and <b>Undo</b> reverses it. A merge and an approval show
+what will happen first and ask once; a new number is chosen from the list, as with the button.</p>
+
+<p><b>Typed commands.</b> Type in the box in <i>Fine-tune</i>, for example <i>merge 214A 215A</i>. As you type:</p>
+<ul>
+<li>a line under the box says what will happen, for example <i>Merge 0215A into 0214A (Linao East). Voters: 534 + 393
+= 927.</i> It turns red, and says how to fix it, when the command cannot be done as typed, for example <i>No precinct
+0999A in this workspace. Check the number: Linao East has 0210A–0219A.</i> For anything else it says <i>Not a command:
+right-click the place on the map and choose Comment for the AI.</i></li>
+<li>a list drops down with the commands and the precinct numbers of the barangay chosen above;</li>
+<li>the <b>Run</b> button takes the name of the command (<b>Merge</b>, <b>Delete</b>, <b>Change number</b>,
+<b>Describe</b>, <b>Mark checked</b>, <b>Give land</b>, <b>Lock as final</b>, <b>Unlock</b>, <b>Undo</b>) and stays
+grey until the command can be done. Press it, or press Enter. Merge, delete and change number then show what will
+happen and ask once, in a small window (see <i>See it before you say yes</i>, below); Cancel leaves the command in the
+box.</li>
+</ul>
+<p>The <b>?</b> button beside the box lists every command with an example; click an example to put it in the box.</p>
+<table>
+<tr><th>Command</th><th>Examples</th><th>What happens</th></tr>
+<tr><td>merge</td><td><code>merge 214A 215A</code><br><code>merge 214A into 215A</code><br><code>merge 214A 215A keep 215A</code></td>
+<td>The lowest number stays, unless <i>into</i> or <i>keep</i> names another. The others' established precincts become
+its spin-offs, the voters are added up, and its territory description is written again. Asks once.</td></tr>
+<tr><td>delete</td><td><code>delete 214A</code><br><code>delete 214A into 215A</code></td>
+<td>A precinct cannot just disappear: its voters and its land need a precinct. It joins the precinct you name, or else
+the neighbour it shares the longest boundary with. A precinct whose number is not in the POP brings only its land;
+with no neighbour in its barangay it is removed with its land (see <b>Import POP</b>). Asks once.</td></tr>
+<tr><td>renumber</td><td><code>renumber 213A to 217A</code><br><code>change 213A to 217A</code><br><code>213A -&gt; 217A</code></td>
+<td>The precinct takes another POP number of its barangay; the precinct that had that number takes the old one (they
+swap). The POP data (voters, spin-offs, cluster, voting center) follows the numbers, and territory descriptions that
+name them are updated. Asks once.</td></tr>
+<tr><td>describe</td><td><code>describe 215A</code><br><code>describe Linao East</code></td>
+<td>Writes the territory description again from the roads and neighbours around it. With a barangay name, all its
+precincts are described again, and corrections you typed in them are replaced.</td></tr>
+<tr><td>checked</td><td><code>checked 216A gate is the corner</code></td>
+<td>Records in the remarks that the precinct was checked on the ground today, with your note.</td></tr>
+<tr><td>give to</td><td><code>give to 217A</code></td>
+<td>Then click around the land that 217A receives (clicks snap to roads); right-click to finish. The same as
+<b>Give land</b>.</td></tr>
+<tr><td>lock</td><td><code>lock 215A</code></td>
+<td>Locks 215A as final: commands, buttons and the AI will not change it, and the map shows (final) after its number.
+Undo reverses it.</td></tr>
+<tr><td>unlock</td><td><code>unlock 215A the captain showed a new boundary</code></td>
+<td>Unlocks a final precinct so it can be changed again. Say why after the number: the reason is kept with the
+date.</td></tr>
+<tr><td>undo</td><td><code>undo</code></td>
+<td>The same as the <b>Undo</b> button: an unsaved drawing step first, otherwise the last command (asked first).</td></tr>
+</table>
+<ul>
+<li><b>Numbers</b> can be typed as 214A, 0214A, 214 or <i>precinct 214</i>. A spin-off number such as 0214B means its
+mother precinct, 0214A.</li>
+<li><b>Other words</b> work too: <i>combine</i>, <i>join</i>, <i>remove</i>, <i>abolish</i>, and a few Filipino words:
+<i>pagsamahin</i>, <i>burahin</i>, <i>alisin</i>, <i>tanggalin</i>, <i>palitan</i>, <i>bawiin</i>.</li>
+<li>Anything about streets, directions, sitios or puroks (<i>follow the creek</i>, <i>the houses east of Mallo
+Street</i>) is not a command: write it as a comment for the AI.</li>
+</ul>
+
+<p><b>See it before you say yes.</b> Merge, delete and change number ask once, in a small window:</p>
+<ul>
+<li>what will happen, for example <i>Merge 0215A into 0214A</i>;</li>
+<li>a table of each precinct's voters now and after (and its land, in hectares, when the land changes);</li>
+<li>a line for each warning, and what happens to the numbers.</li>
+</ul>
+<p>While the window is open, the map shows the result: the territory after the change outlined in cyan, a precinct
+that disappears hatched in red, land that moves in orange, and the numbers after the change written on the map. The
+window says the same in words. If the change is off screen, the map goes there; <b>Cancel</b> brings you back to where
+you were. <b>Zoom to</b> shows the whole change. The button names the action: <b>Merge</b>, <b>Delete 0214A</b>,
+<b>Change number</b>. The comment window shows the same table under its line when you type a merge, a delete or a
+change of number, and draws it on the map.</p>
+<p><b>What changed.</b> After a change, the message (and the reply to its comment) lists what changed, field by
+field, for example <i>0215A removed (joined 0214A); 0214A: area 4.4 &rarr; 10.4 ha, voters 534 &rarr; 927, spin-offs
+0214B, 0214C &rarr; 0214B&ndash;0214E, territory description rewritten</i>. Then it says what the check found in that
+barangay: <i>Check: nothing new.</i>, or the new findings. <b>Undo</b> still takes it all back.</p>
+
+<p><b>Comment for the AI</b> (or right-click on the map: <i>Comment for the AI on this...</i>): click a boundary, a
+precinct, a corner, a road or a voting center. One window opens and stays until you choose:</p>
+<ul>
+<li>at the top, what you clicked, for example <i>Boundary between 0213A and 0217A</i>; it stays highlighted on the map
+while the window is open, and the comment remembers exactly what you clicked;</li>
+<li>a box for your comment, with examples for what you clicked;</li>
+<li>under it, the same line as under the command box: <i>This is a command: Merge 0217A into 0213A (Linao East)...</i>,
+or <i>This goes to the AI as a comment.</i></li>
+</ul>
+<p>Then press one of:</p>
+<ul>
+<li><b>Merge now</b>: shown only when your comment is a clear command, and named after it (<b>Describe now</b>,
+<b>Change number now</b> ...). It is done at once, like a typed command. <i>This</i> and <i>these</i> mean what you
+clicked: <i>merge these</i> on a boundary merges the two precincts on either side of it.</li>
+<li><b>Send to the AI</b>: the comment is saved in the workspace as a red pin. The AI
+makes small changes itself (green pin, with its reply); merges, new numbers and boundary changes come back to you as a
+proposal (orange pin). On the PES office computer the AI companion starts at once (purple pin, <i>AI WORKING</i>); see
+<a href="#ai-companion">The AI companion</a>. On other computers the comment waits for the PES office.</li>
+<li><b>Cancel</b>: nothing is saved, and the highlight goes away.</li>
+</ul>
+
+<a name="review"></a>
+<p><b>Review AI proposals</b>: read each plan of the AI and every reply under it, then choose:</p>
+<ul>
+<li><b>Approve</b>: when the proposal is a command (a merge, a delete, a change of number), it is carried out <b>at
+once</b>. It saves itself, the pin turns green with what was done, and <b>Undo</b> reverses it. Any other proposal (for
+example, moving a boundary to a creek) goes back to the AI, which applies it (blue pin).</li>
+<li><b>Approve with changes...</b>: the AI's command opens in a box. Change it, for example the number after
+<i>into</i>; the line under the box says what it will do, as under the command box. The button says what it does
+(<i>Merge</i>, <i>Change number</i>) and runs <b>your</b> command instead of the AI's. <b>Undo</b> reverses it, and
+the proposal waits again. A drawn area or place cannot be changed here: approve it as it is, or reject it and say
+what the AI should draw instead.</li>
+<li><b>Reject...</b>: nothing changes (the pin becomes a small grey dot, <i>CLOSED</i>). Say why if you like: the AI
+reads your reason and does not propose the same again.</li>
+<li><b>Not an issue</b>: nothing changes, and the comment is closed for good (a small grey square, <i>NOT AN
+ISSUE</i>). It asks once.</li>
+<li><b>Zoom to</b> shows the place.</li>
+</ul>
+<p>When the selected proposal is a merge, a delete or a change of number, the map shows it the same way as the
+confirmation window (cyan, red hatching, the numbers after). A proposed area or voting-center place is drawn in orange.
+The window closes itself after the last proposal, and one message says what was done, with <b>Undo</b> when something
+changed on the map.</p>
+<p><b>A proposal that is out of date.</b> If a precinct the proposal changes was changed after the AI wrote it,
+<b>Approve</b> does nothing: the plan may no longer fit. The message says, for example, <i>This proposal was made before
+0214A was changed, so nothing was changed. The comment is open again for a new plan from the AI.</i> The pin turns red
+again (open). The message has a <b>Send to the AI</b> button: on the PES office computer, the AI then looks at the
+map again and proposes a new plan. A proposal that changes a final precinct is not approved either: unlock the precinct first,
+or reject the proposal.</p>
+<p><b>The replies.</b> Every reply to a comment, yours and the AI's, is kept in order: the proposal, your answer, why
+you rejected it, what was done. Review shows them under the proposal; right-click a pin &rsaquo; <b>Show comment and
+replies</b> shows them without opening Review. After a change, the reply says what changed and what the check found,
+for example <i>Done: 0215A removed (joined 0214A); 0214A: voters 534 &rarr; 927 ... Check: nothing new.</i></p>
+<div class="tip"><b>Pins.</b> Each pin has its own shape as well as its colour, and its label starts with what it
+is, so the pins can be told apart without colour: <b>OPEN</b>, red circle with "!" (waiting for the AI);
+<b>AI WORKING</b>, purple hexagon with an hourglass (the AI companion is on it now); <b>PROPOSAL</b>, orange diamond (an AI proposal waiting for you); <b>APPROVED</b>, blue square (the AI will apply it);
+<b>DONE</b>, green circle with a tick; <b>CLOSED</b>, small grey dot (rejected: the reason is in its replies);
+<b>NOT AN ISSUE</b>, small grey square (closed with no change). The same key is under
+<b>Review AI proposals</b> in the panel.</div>
+<h3 id="blocks">Street blocks (optional, per barangay)</h3>
+<p>In a barangay with many small precincts, you can let the add-on cut the barangay into <b>street blocks</b> along
+its roads and its boundary. Each precinct is then simply its blocks joined together. Land moves in whole blocks, so
+precincts can never get gaps or overlaps.</p>
+<ol>
+<li>Draw tab, Barangay group: choose the barangay, then press <b>Make street blocks for this barangay</b>.</li>
+<li>You see what will happen first: how many blocks, and each precinct's land before and after (usually no change at
+all). Press <b>Use street blocks</b>. Voters do not change: they come from the POP.</li>
+<li>The panel now says, for example, <i>Linao East uses street blocks</i>, with <b>Turn off</b> beside it. The blocks
+are the thin grey lines inside the precincts.</li>
+</ol>
+<p>While a barangay uses street blocks:</p>
+<ul>
+<li><b>Give land</b> moves each block whose middle is inside the area you draw.</li>
+<li><b>Merge</b> and <b>Change number</b> work as before; the blocks follow.</li>
+<li><b>Split it</b> still works: the blocks your line crosses are cut along it once you save.</li>
+<li><b>Move boundary</b> explains instead: shapes come from the blocks, so move blocks (Give land, or
+<a href="#drag">Drag a boundary</a>), or turn street blocks off first.</li>
+</ul>
+<p><b>Turn off</b> keeps the precincts as they are now and removes the blocks. <b>Undo</b> reverses every one of these
+steps, blocks and precincts together.</p>
+<div class="tip">When a road is missing from the roads map, a block can be larger than a real block. Split it with
+<b>Split it</b>, or add the road to the roads map before you make the blocks.</div>
+
+<h3 id="drag">Drag a boundary (barangays with street blocks)</h3>
+<p>In a barangay that uses street blocks, you can move the line between two precincts by dragging it with the
+mouse.</p>
+<ol>
+<li>Fine-tune: <b>More &#9662;</b> &rsaquo; <b>Drag a boundary</b>. Or right-click the line between two precincts
+&rsaquo; <b>Drag this boundary</b>. The line at the top of step 2 says <b>Now: Drag a boundary</b>, with
+<b>Stop</b>.</li>
+<li><b>Hover</b> the line between two precincts. Where exactly two precincts of the barangay meet, the cursor becomes
+a two-way arrow and a small mark shows the spot. On the barangay's own boundary, inside a precinct, or at a corner
+where three precincts meet, nothing happens: there is no single line to drag there.</li>
+<li><b>Press and drag</b> into the neighbouring precinct. Each street block you pass changes side and turns orange. A
+small label next to the cursor says what will move, for example <i>0213A &larr; 3 blocks, 1.20 ha</i>. When the
+houses in each block are known it says <i>0213A &larr; 3 blocks, 41 houses (&asymp; 80 voters)</i>; the voters are an
+estimate (&asymp;) from the barangay's POP voters per house. The message bar says the same, with both precincts'
+voters before and after (also estimates).</li>
+<li><b>Release</b> the mouse button: the blocks move, both precincts follow them, the territory descriptions are
+rewritten, and 4 Check runs on the change. It is one step: <b>Undo</b> (or the message's own <b>Undo</b>) reverses
+it.</li>
+</ol>
+<p><b>To cancel</b> while dragging, press <b>Esc</b> or <b>right-click</b>: nothing changes, and you can drag again.
+Press Esc or right-click again (or <b>Stop</b>) to leave the tool.</p>
+<ul>
+<li>If the barangay does not use street blocks yet, the add-on offers to make them first (the same question as
+<b>Make street blocks for this barangay</b>; Undo reverses it).</li>
+<li>A <b>final (locked)</b> precinct cannot be dragged: the cursor shows a "no" sign over its boundary, and pressing
+there says, in the message bar, how to unlock it (right-click the precinct &rsaquo; <b>Unlock...</b>).</li>
+<li>A precinct always keeps at least one street block. To join a whole precinct to its neighbour, use
+<b>Merge</b>.</li>
+<li>Blocks of a third precinct are not taken: dragging moves blocks only between the two precincts of the line you
+pressed on.</li>
+</ul>
+<p>The first time the tool is on, a tip under the Fine-tune buttons says it in three steps: <i>hover a boundary
+&middot; press and drag &middot; release</i>. It goes away after the first drag, or with <b>Got it</b>.</p>
+
+<h3>Voting centers, sitios and roads</h3>
+<p><b>Add voting center</b>: click on the school or hall building in the satellite image. Barangay, city and province
+are filled in automatically. Choose its <b>Nature</b> (public school, barangay hall ...) and the map uses the
+manual's icon for it. Add sitio/purok points and trace boundary streets with <b>Trace road / street</b>;
+both appear on the printed maps.</p>
+
+<a name="voters"></a>
+<h2>Step 3 &mdash; Voters and numbering</h2>
+<p><b>Check POP file...</b> reads a POP file and tells you, before anything is imported, whether it can be used. It
+works in step 3 and also in step 1 Setup, before a workspace is open. It changes nothing on your map. The answer
+is one of three:</p>
+<ul>
+<li><b>GOOD TO USE</b>: nothing to do.</li>
+<li><b>CAN BE USED - n to check</b>: the file can be imported, but a person should look at the <b>PLEASE CHECK</b>
+rows (for example a precinct with more than 200 voters, or a spin-off letter that is missing).</li>
+<li><b>CANNOT BE USED YET - n to fix first</b>: a <b>FIX FIRST</b> row would put a wrong number on the map without
+warning (for example the same precinct number on two rows, or a voters cell that says <i>N/A</i>). Fix the file in
+Excel, save it and press <b>Check again</b>.</li>
+</ul>
+<p>Each problem names its row as Excel numbers it (the header is row 1) and says what to do. <b>GOOD TO KNOW</b> rows
+need nothing. <b>Save problem list...</b> saves the list as a file for Excel; it never holds a voter's name. The
+<b>Columns</b> tab shows which column was read as which; change one and the file is checked again. In <b>Import POP</b>
+the button stays off (<b>Import POP (not yet)</b>) while something is marked FIX FIRST.</p>
+<p><b>More than 200 voters</b> on an established precinct (RA 8189 s.6) is <b>PLEASE CHECK</b>, not FIX FIRST: it is
+in COMELEC's own POPs (Sanchez-Mira 0055A has 203), so the POP's figure is used. 4 Check adds up a mother precinct and
+its spin-offs, so a clean 4 Check does not mean that no precinct is over 200: Check POP file is the one that says
+it.</p>
+<p><b>Save a blank POP sheet...</b> saves a CSV with the POP's columns, and one row for each barangay of your town
+with its name and PSGC code. Fill in the precinct numbers and voters in Excel, then check it.</p>
+<p><b>Import POP</b> reads your Project of Precincts (CSV or Excel). Choose the columns (they are guessed for you):
+established precinct number (required), barangay, barangay PSGC, clustered precinct, registered voters, voting
+center. Barangays are matched by their <b>PSGC code</b> first, then by name.</p>
+<p><b>Nothing is written until you press the button.</b> The window first checks the file, then shows <b>What will
+change on the map</b>: a list of folded groups, each with its count. Open a group to see its precincts.</p>
+<ul>
+<li><b>Voters change</b>, <b>Spin-offs</b>, <b>Clustered numbers</b>, <b>Voting center changes</b>: old to new
+(on a first import: <b>New precincts</b>, with the POP's voters).</li>
+<li><b>This POP has no rows for N barangays on the map</b>: shown first when it applies (see <b>Only part of the
+town's POP?</b> below).</li>
+<li><b>New in the POP: draw them</b>: numbers this POP adds to the earlier one, with no territory yet, by barangay.
+<b>Still to draw</b>: the other POP numbers with no territory yet (on a first import, all of them). Nothing is drawn
+for you.</li>
+<li><b>Final (locked): the POP's values change, the shape stays</b>: final precincts take the POP's values and stay
+final.</li>
+<li><b>No longer in the POP: values cleared, territory stays</b>: drawn numbers the new POP no longer has.</li>
+<li><b>Needs your decision</b>: nothing is changed for these (see below). A number with no territory whose barangay
+is not on the map, whose barangay code and name disagree, or that has no barangay is listed here, in the words of
+<b>Needs your attention</b>, and not under the numbers to draw.</li>
+<li><b>Typed by hand, will be replaced</b>: a value on the map that is neither the POP stored before nor the new
+one. The POP's value replaces it; Undo brings it back.</li>
+<li><b>Nothing changes</b>: the precincts that already have the POP's figures.</li>
+</ul>
+<p>The button says what it will do: <b>Import</b> (the first POP of this town), <b>Update the map from this POP</b>
+(a new POP), <b>Nothing to update</b> (the map already has this POP: no Undo step is added), or <b>Import POP (not
+yet)</b> (the file has something to fix first). When the map already has this POP but step 3 names another file (for
+example after you pressed Undo on a later update), the button reads <b>Nothing to update: use this file</b>: pressing
+it only makes step 3 name this file. If the map changes while the window is open, the update stops and says <i>Press
+Import POP again</i>. When nothing is updated, nothing on the map is written, not even the changes you had not saved
+yet; at most step 3 names the file.</p>
+<p><b>What an update changes, and what it never changes.</b> The POP decides the numbers: voters, spin-offs,
+clustered numbers and voting centers. <b>The POP wins everywhere</b>, on final precincts too. You decide the shapes.
+An update never moves, adds, deletes or renumbers a precinct on the map, and never touches a boundary. One Undo takes
+the whole update back.</p>
+<ul>
+<li>A precinct locked as <b>final</b> takes the POP's values. Its shape is never touched and it stays final; the
+report lists each change.</li>
+<li>A drawn number that the new POP <b>no longer has</b>: its voters and other POP values are cleared, and its
+territory stays. Merge its territory into a neighbour, or delete it. It gives the neighbour <b>only its land</b>: no
+voters, established precinct or cluster, and the neighbour's POP values and spin-offs stay as they are (the message
+says so before you press Merge or Delete). Merge it into a precinct that is in the POP: a precinct that is in the POP
+is never merged into it. When it has no neighbour in its barangay (for example the barangay's only precinct),
+<b>Delete</b> removes it with its territory; the map shows it hatched in red before you confirm. The message says what
+the POP has there: the barangay's land then has no precinct, as the POP has none there, or the POP's number that is
+still to draw there (an amendment that renumbered it), or drawn in another barangay. When the barangay has other
+precincts, the message says how to give the land to one of them instead: merge it into that precinct (for example
+<code>merge 0122A into 0123A</code>), and only its land joins, even across a gap, as a separate piece of that
+precinct (joined on where the two meet, or in one piece where one is drawn over the other; the message says
+which). A final (locked) precinct is named only when there is no other, with how to unlock it. <b>Give area</b>
+and <b>Drag a boundary</b> cannot do this: they move land only between precincts. Voters typed by hand on a precinct
+the POP never had go with it, and the message says so; merged, they are not added, and the merge says so too. In a barangay built from street blocks, turn the blocks off first. One Undo takes it
+back.</li>
+<li>A <b>new number</b> in the POP: draw it by changing the neighbouring territories, or by splitting one mother
+precinct. The new precinct takes the number and its voters by itself.</li>
+<li>A value <b>typed by hand</b> is replaced by the POP's and listed; Undo brings it back.</li>
+<li>A file with <b>no column for clustered numbers</b> leaves the clustered numbers on the map as they are, and the
+window says so.</li>
+</ul>
+<p>These are not filled, and are listed under <b>Needs your decision</b>:</p>
+<ul>
+<li>a number that the POP puts in <b>another barangay</b> than the one where it is drawn;</li>
+<li>a number whose barangay code is <b>not on the map</b> (it is never matched by its name);</li>
+<li>a row whose PSGC code and name point to <b>two barangays</b>: no new precinct takes its number either. Correct the
+POP, then import it again.</li>
+</ul>
+<p><b>This POP looks renumbered.</b> When at least 2 drawn numbers of a barangay are gone from the POP and at least 2
+new ones appear there, and at least half of the barangay's drawn numbers are gone (or when the POP puts at least 2
+drawn numbers in another barangay), the window says so, and <b>Update the map from this POP</b> asks first. The
+question's default is <b>Cancel</b>: nothing is written. Answer <b>Update the map</b> only when you have checked the
+POP. Nothing is renumbered for you either way; use <b>Renumber precincts</b> if that is what is needed.</p>
+<p><b>Only part of the town's POP?</b> When the POP has no rows at all for some barangays that have drawn precincts,
+the window lists them first, and the update asks: <i>This POP has no rows for N barangays on the map (their names,
+the first few, then "and N more"). It may be only part of the town's POP. If you update the map from it: </i>(what
+happens to each precinct drawn there)<i> Update anyway?</i> The default is <b>Cancel</b>: nothing is written. Answer
+<b>Update the map</b> only when the POP is complete. Each precinct drawn there whose number the POP does not have then
+loses its voters and other POP values, keeps its territory, and is listed under <b>Needs your attention</b>; one whose
+number the POP puts in another barangay is not filled, keeps its values, and is listed under <b>Needs your
+decision</b>. Undo brings them back. A first import asks too. When the POP also looks
+renumbered, you see both questions before anything is written.</p>
+<p><b>Needs your attention.</b> After an update, a box at the top of the panel, above the steps, lists what is left
+for you to do, in every step: each drawn precinct that is no longer in the POP; each POP precinct with no territory
+yet (<i>still to draw</i>: draw it in its barangay, and a new precinct takes the next POP number by itself; a mother
+precinct new against the earlier POP says <i>new in the POP</i> instead, with how to draw it: change the neighbouring
+territories, or split one mother precinct); each POP precinct whose barangay is not on the map; each POP row that
+gives no barangay (add it in the POP, then import it again); and each POP precinct whose barangay code and name
+disagree in the POP (its barangay is on the map; correct the code or the name in the POP, then import it again).
+Each entry names the precinct and its barangay, says what to do, and has its own <b>Show</b>, which takes you there.
+Past a few entries the list scrolls, so the box stays small. An entry goes away once it is done (drawn, merged or
+deleted, and saved), and the box is hidden when nothing is left.</p>
+<p>Step 3 shows <b>POP in this town</b> (precincts, mother precincts, voters, and the file it came from with the
+date). Double-click a barangay in the table to draw in it. <b>Renumber precincts</b> keeps the file named. <b>Undo</b>
+of an update puts back the file named before it, and a number new against the earlier POP stays <i>new in the
+POP</i> until it is drawn.</p>
+<p>For each mother precinct drawn on the map, COMELEC Cagayan QGIS:</p>
+<ul>
+<li>lists its spin-offs (0001B, 0001C ...) and clustered precinct number(s);</li>
+<li>adds up the registered voters of the mother and its spin-offs;</li>
+<li>takes the <b>barangay order</b> from the POP, which numbering follows;</li>
+<li>reports POP precincts that have <b>no territory drawn yet</b>, a ready to-do list;</li>
+<li>sets each precinct's <b>voting center</b> as the POP says. <b>The POP wins</b>: a voting center changed on
+the map is set back, and the message lists every change (Undo reverses the whole import);</li>
+<li>keeps a spin-off that votes at <b>another school</b> than its mother precinct (for example a big barangay with two
+voting centers): it is printed on the precinct map, and 4 Check notes it;</li>
+<li>keeps the POP in the workspace, so from then on each precinct you start or split in a barangay takes
+<b>that barangay's next POP number</b> (for example 0210A, then 0211A, 0212A ...) with its voters, spin-offs,
+cluster and voting center already filled in.</li>
+</ul>
+<p><b>Import POP again keeps your merges.</b> A number you merged into another precinct stays merged: it has no
+voters of its own, its voters stay counted in the precinct it was merged into, and it is not listed as still to draw.
+The import report says how many merges it kept. A merge is dropped only when it no longer holds, for example when a
+precinct is drawn on that number again, or the new POP puts it in another barangay; the report then lists the number,
+why, and the voters the POP gives it.</p>
+<p><b>A number the POP gives another barangay is not filled.</b> When a precinct carries a number that the POP
+lists in another barangay, the import leaves that precinct's voters and voting center as they are and lists it under
+<i>Needs your decision</i>: that barangay's voters would otherwise be counted twice. Give the
+precinct a number of its own barangay.</p>
+<div class="tip"><b>Import the POP first, then draw.</b> Cut each barangay into as many pieces as it has mother
+precincts in the POP. If a piece got a number that belongs to another part of the barangay, type the right number
+in <b>Edit attributes</b> and swap the two. <b>4 Check</b> lists the POP precincts still to draw.</div>
+<p><b>Renumber precincts</b> shows the numbering that Min. Res. No. 24-0354 calls for, old and new side by side.
+Nothing changes until you press <b>Apply</b>. See <a href="#numbering">Precinct numbering</a>.</p>
+<ul>
+<li><b>With a POP</b> in the workspace, it waits until every POP precinct has its territory. Until then a message says
+how many are still to draw, and lists the first of them: numbering only the drawn precincts would give them numbers
+that the POP gives to the precincts still to draw.</li>
+<li>A POP precinct whose territory was <b>deleted by hand</b> still has its voters in the POP, so Renumber waits for
+it too. Merge it into the precinct that took its land: type <i>merge 0215A into 0214A</i> (or <i>delete 0215A into
+0214A</i>), or press <b>Merge a precinct that is not drawn...</b> in the message (offered when five or fewer are
+missing; more than that means the drawing is not finished). You see the merge first: its voters, established
+precincts and cluster join that precinct, and no land moves. If its land is now a gap, draw it again instead of
+merging it (<b>Draw by hand</b>, in <i>Precincts</i>): a precinct drawn there takes a POP number of its barangay
+that no precinct has, with its POP values. <b>Give area</b> cannot fill a gap. One <b>Undo</b> reverses it.</li>
+<li>Then the POP kept in the workspace follows the new numbers, so the map and the POP still match. Numbers merged
+away earlier leave the POP. Both are saved at once, and one <b>Undo</b> (top of step 2) puts back the old numbers and
+the POP together. History lists it as <i>renumber precincts (Res. 24-0354)</i> for all barangays.</li>
+<li><b>Without a POP</b>, the new numbers are unsaved changes, as before: review them, then press <b>Save edits</b>,
+or Undo them step by step.</li>
+<li>Territory descriptions that name another precinct's number are not updated by Renumber precincts. Read them
+afterwards, or write them again with <b>Describe territories</b>.</li>
+</ul>
+<div class="warn"><b>Data privacy.</b> COMELEC Cagayan QGIS reads counts only. Never put voters' names or addresses in the workspace
+(Data Privacy Act, RA 10173).</div>
+
+<a name="check"></a>
+<h2>Step 4 &mdash; Check the map</h2>
+<p>Press <b>Run checks</b>. Each finding has a severity and its basis. Double-click a finding to zoom to it.
+A red/orange/blue point layer <i>COMELEC Cagayan QGIS check results</i> shows the findings on the map.
+<b>Save report (HTML)</b> makes a printable report for your supervisor.</p>
+<table>
+<tr><th>Check</th><th>Severity</th><th>Basis</th></tr>
+<tr><td>Barangay has no precinct</td><td>Error</td><td>RA 8189 s.6: every barangay shall have at least one precinct</td></tr>
+<tr><td>Missing, wrong-format or duplicate precinct number</td><td>Error</td><td>RA 8189 s.5: permanent numbering</td></tr>
+<tr><td>Numbers not consecutive in barangay order</td><td>Warning</td><td>Min. Res. No. 24-0354</td></tr>
+<tr><td>Precinct crosses into another barangay</td><td>Error</td><td>A precinct is a subdivision of one barangay</td></tr>
+<tr><td>Precincts overlap</td><td>Error</td><td>Each residence belongs to exactly one precinct</td></tr>
+<tr><td>Part of the barangay in no precinct (gap)</td><td>Warning</td><td>Every resident must fall in a precinct territory</td></tr>
+<tr><td>Boundary between two precincts does not match exactly (hairline gap or overlap)</td><td>Warning</td><td>RA 8189 s.3 &amp; s.4: neighbouring precincts share one boundary, so each residence is in exactly one precinct</td></tr>
+<tr><td>Territory in separate pieces (not islands)</td><td>Warning</td><td>RA 8189 s.6: contiguous and compact</td></tr>
+<tr><td>More than 200 voters per established precinct</td><td>Warning</td><td>RA 8189 s.6: spin-off precinct is due</td></tr>
+<tr><td>Clustered precinct over the limit you set</td><td>Warning</td><td>The clustering resolution of the election</td></tr>
+<tr><td>No voting center, or voting center not on the map</td><td>Warning</td><td>BP 881 s.154</td></tr>
+<tr><td>Territory description empty</td><td>Warning</td><td>RA 8189 s.3 definition of precinct maps</td></tr>
+<tr><td>Final precinct changed after it was locked</td><td>Warning</td><td>Locked as final: commands and the AI do not change it; a change by hand is reported here</td></tr>
+</table>
+<div class="tip">The clustered precinct limit changes from election to election. Type the limit from the clustering
+resolution for the coming election; leave it at <i>not checked</i> otherwise.</div>
+<a name="hairline"></a>
+<h3>Hairline gaps along a boundary</h3>
+<p>A finding may say: <i>Boundary between 0213A and 0217A does not match exactly here (gap or overlap under 1 m). Fix it
+with Move boundary: drag the corners of one side onto the other.</i></p>
+<ul>
+<li><b>What it means:</b> two neighbouring precincts do not meet on the same line there. Between them is a thin strip
+that is in neither precinct (a gap), or in both (an overlap). This is usually left over from drawing by hand when a
+click did not snap. The strips are too small for the gap check (25 m&sup2;) and the overlap check (1 m&sup2;), but the
+houses in them belong to no precinct, or to two.</li>
+<li><b>What to do:</b> double-click the finding. The map goes to the spot, with some land around it, and flashes the
+lines. Use <b>Move boundary</b> and drag the corners of one side onto the other side's corners or line (clicks snap),
+then <b>Save edits</b>. Run the checks again.</li>
+<li>When the strip is wider than the width set in step 4, the finding gives its size instead, for example <i>(gap or
+overlap up to 1.4 m)</i>.</li>
+<li><b>Setting:</b> <i>Find hairline gaps along boundaries narrower than</i> <b>1.0 m</b> (step 4, under <i>Ignore
+gaps/slivers smaller than</i>). The HTML report states the width used.</li>
+<li>Places where the boundaries are less than 1 cm apart are not findings: that is rounding in the file, not land.
+Notches in the barangay's own boundary between two precincts are not findings either: they are not yours to fix.</li>
+<li><b>Run checks</b> looks at the whole city/municipality. After a typed command or an approved proposal, the message
+lists only what is new in the barangay it changed.</li>
+<li>Needs QGIS 3.36 or newer. On QGIS 3.34 this check is left out: step 4 does not show its setting, and the report says <i>not checked</i>.</li>
+</ul>
+
+<a name="maps"></a>
+<h2>Step 5 &mdash; Print the maps</h2>
+<h3>The barangay atlas</h3>
+<p>An <b>atlas</b> is one PDF with a page for each barangay: its precincts, the precinct table, the voting centers and
+the signing lines, as the barangay precinct map has always printed them. The box <b>Barangay atlas</b> at the top of
+step 5 makes it with one button.</p>
+<table>
+<tr><th>In the box</th><th>What it does</th></tr>
+<tr><td><b>Where</b></td><td><i>All barangays</i> (the number is the barangays with precincts), one barangay, or
+<i>Choose several barangays...</i>. The list follows the POP's order and shows each barangay's precincts. A barangay
+with no precincts drawn yet gets no page; the atlas names it.</td></tr>
+<tr><td><b>Paper</b></td><td>A3 is recommended.</td></tr>
+<tr><td><b>Show the basemap under the precincts</b></td><td>The basemap of step 2 under the precincts. It needs the
+internet while the atlas is made.</td></tr>
+<tr><td><b>Also one PDF for each barangay</b></td><td>Besides the atlas, one PDF per barangay in a folder of its own,
+for sending one barangay's map.</td></tr>
+<tr><td><b>Check first</b></td><td>Lists what each page would get wrong or leave empty, in a window beside the map.
+It changes no precinct and no POP; like Export PDFs, it only brings the barangay totals up to date.</td></tr>
+<tr><td><b>Make the atlas</b></td><td>Checks again, then makes the PDF in the <code>maps\atlas</code> folder of your
+town folder. <b>Stop</b> deletes the half-made file and leaves your map and any older PDF as they were.</td></tr>
+</table>
+<p><b>Check first</b> sorts what it finds in three levels, always written in words:</p>
+<table>
+<tr><th>Level</th><th>Meaning</th><th>Examples</th></tr>
+<tr><td><b>FIX FIRST</b></td><td>The page would be wrong. Only that barangay's page is affected.</td>
+<td>A POP precinct is not drawn yet. A drawn precinct whose number is no longer in the POP (it would print old
+voters). The voters on the map differ from the POP. Wrong or duplicate numbers, overlaps, a precinct outside its
+barangay. A voting center with no name. No POP loaded (every page). A barangay chosen on its own with no
+precincts.</td></tr>
+<tr><td><b>PLEASE CHECK</b></td><td>The page prints with no DRAFT mark; look at it.</td>
+<td>The other warnings of step 4. A clustered number missing on the map. A voting center with no point on the map, or
+a point outside the page. A precinct table that runs onto 2 or 3 pages (the exact number is given). No internet for
+the basemap. Unsaved edits. Barangays with no precincts, left out of <i>All barangays</i>.</td></tr>
+<tr><td><b>GOOD TO KNOW</b></td><td>Nothing to do. Hidden until you press <b>Show the notes</b>.</td>
+<td>The information rows of step 4.</td></tr>
+</table>
+<p>Select a row and press <b>Show me where</b>: the map zooms to the precinct, voting center or barangay. Fix it,
+then press <b>Check again</b>. <b>Save list...</b> saves the rows as a file you can open in Excel. Under the buttons,
+the panel shows only the counts (<i>Checked 14:32: 17 ready, 3 to fix first.</i>); when you change the map, the line
+turns grey: <i>Out of date: press Check first again.</i></p>
+<p><b>Make the atlas</b> never needs a clean check. When a barangay has a FIX FIRST row, it asks:</p>
+<ul>
+<li><b>Go and fix it</b> (the default, and Esc): nothing is made; the check window opens on the rows to fix.</li>
+<li><b>Leave it out</b>: the atlas is made without that barangay. The done window names it.</li>
+<li><b>Make it marked DRAFT</b>: every page is made, and that barangay's page has a red <b>DRAFT - NOT FINAL</b> band
+above its map. The file name ends in <code>_DRAFT</code>. Fix the barangay and make the atlas again, and the mark
+goes.</li>
+</ul>
+<p>The files: <i>Town_Precinct_Atlas_date.pdf</i> (all barangays), <i>Town_Precinct_Map_Barangay_date.pdf</i> (one
+barangay) and <i>Town_Precinct_Atlas_n_barangays_date.pdf</i> (several). The text in them stays text, so it can be
+searched. The atlas uses its own page design each time: a layout you changed in the layout designer is never
+replaced.</p>
+<h3>Names on the map</h3>
+<p>Every map prints <b>titles only</b>: <i>Prepared by</i> and <i>Noted by</i> each have a line to sign by hand,
+with the title under it (Election Officer, Provincial Election Supervisor). No name is printed (the PES's rule). Type
+the titles, the office address and the data sources once; they are kept with the project. A name typed in an older
+version is no longer printed.</p>
+<h3>Other maps (for experts)</h3>
+<p>The layouts of earlier versions are in the folded group <b>Other maps (for experts)</b>: click its title. Press
+<b>Create layouts</b>; the layouts you tick are made (three at first). They are ordinary QGIS print layouts, so you
+can still adjust them as taught in Chapter 7.</p>
+<table>
+<tr><th>Layout</th><th>Pages</th><th>Purpose</th></tr>
+<tr><td>Barangay precinct maps</td><td>One per barangay (A3 by default; A2 as in the manual)</td>
+<td>Precincts of the barangay with numbers, voting centers, location map, legend, scale, precinct table</td></tr>
+<tr><td>Chapter 7 barangay maps (tick it when you need it)</td><td>One per barangay, with or without precincts
+(A2 landscape, as in the manual)</td>
+<td>The atlas the manual builds by hand in Chapter 7: <i>BARANGAY MAP OF ... (CITY/MUNICIPALITY)</i>, the barangay
+outlined in orange and its neighbours in grey, roads and voting centers styled as in Module I, a coordinate grid in
+degrees and minutes with a zebra frame, north arrow, double-box scale bar, SCALE and CRS IDENTIFIER, legend, location
+map, logo, Prepared by, office address, data sources and disclaimer. Files are named
+<i>Town_BrgyMAP_Barangay.pdf</i>. Your map canvas keeps its own look: the manual's styles are on this layout only.</td></tr>
+<tr><td>Individual precinct maps</td><td>One per precinct (A4 portrait)</td>
+<td>For posting at the door of the polling place (RA 8189 s.4), with the territory description</td></tr>
+<tr><td>City/municipal precinct map</td><td>One (A2 by default)</td>
+<td>The whole city/municipality divided into precincts, with streets and polling places (BP 881 s.151)</td></tr>
+</table>
+<p><b>Export PDFs</b> writes them to the <code>maps</code> folder beside your workspace, one file per page.
+Tick <b>Only ... (chosen in 2 Draw)</b> to make the barangay maps and door maps of the barangay chosen in step 2
+only: quick to print again after a change. The city/municipal map is always the whole area.</p>
+
+<a name="ai-companion"></a>
+<h2>The AI companion (PES office)</h2>
+<p>On the <b>PES office computer</b>, an AI program called <b>Hermes</b> answers each <i>comment for the AI</i> by
+itself, in the background, while you keep working. On the EOs' laptops nothing changes: comments are saved in the
+workspace (red pins) and answered when the workspace reaches the PES office.</p>
+<p><b>What happens when you press Send to the AI</b> (PES office computer):</p>
+<ol>
+<li>The add-on checks that Hermes, its COMELEC Cagayan QGIS skill and the QGIS MCP server are there. If one is missing,
+a message says which; your comment stays saved and open.</li>
+<li>If the precincts have unsaved drawing, it asks you first: <i>Save or discard your drawing first, then send.</i></li>
+<li>It copies the workspace file to the <code>backups</code> folder beside it (the last 10 copies are kept), so even a
+mistake that Undo misses can be put back.</li>
+<li>The pin turns purple (<i>AI WORKING</i>) and a message says <i>The AI is working on your comment about ...</i>,
+with <b>Cancel</b>. QGIS stays usable.</li>
+<li>About a minute later the message says what the AI did:
+<ul>
+<li><i>AI proposal ready: ...</i> with <b>Review</b>: the orange pin waits for your answer in <b>Review</b>
+(<b>Approve</b>, <b>Approve with changes...</b>, <b>Reject...</b> or <b>Not an issue</b>). Review draws the proposal on
+the map while it is selected: land or a voting center's new place in orange, a merge, a delete or a change of number
+as in the confirmation window.</li>
+<li><i>The AI did it: ...</i> with <b>Undo</b>: a small change, such as a territory description written again.
+<b>History</b> lists it as made by <i>AI</i>.</li>
+<li><i>The AI could not do it: ...</i> with its reason, for example that only the person who walked a precinct may mark
+it checked.</li>
+</ul></li>
+<li>When the AI does not answer within the time limit (5 minutes), or you press <b>Cancel</b>, the AI is stopped and the
+comment is open again. The message names the AI's log (folder <code>ai_logs</code> beside the workspace).</li>
+</ol>
+<p><b>Send all open comments to the AI</b> (<i>Fine-tune</i> &rsaquo; <b>More &#9662;</b>) sends every open comment of
+the workspace, for example a workspace that came from an EO. The AI answers them one after another; the message says how
+many are waiting.</p>
+
+<h3>What the AI may do, and what it must ask you first</h3>
+<table>
+<tr><th>What a comment asks</th><th>What the AI does</th></tr>
+<tr><td>A question (the manual, the rules, the add-on, "how many voters ...")</td><td>Answers in the comment's reply
+(green pin).</td></tr>
+<tr><td>Write a territory description again</td><td>Does it. <b>Undo</b> takes it back.</td></tr>
+<tr><td>Merge, delete or renumber precincts</td><td><b>Proposes</b> the exact command. Nothing changes until you press
+<b>Approve</b>.</td></tr>
+<tr><td>Move a boundary, give land ("the houses north of the road go to 0216A")</td><td><b>Proposes</b> the area, drawn
+from the roads; Review shows it on the map.</td></tr>
+<tr><td>Move a voting center</td><td><b>Proposes</b> the new place.</td></tr>
+<tr><td>Name a road, add a sitio</td><td><b>Proposes</b> it in words; you do it, or approve it.</td></tr>
+<tr><td>Change a barangay or city/municipal boundary</td><td>Says no, with the reason: it needs the technical
+description (RA 7160) or a plebiscite.</td></tr>
+<tr><td>Mark a precinct "checked on the ground"</td><td>Says no: only the person who walked it may (right-click &rsaquo;
+<i>Checked on the ground...</i>).</td></tr>
+<tr><td>Change voter counts or POP numbers</td><td>Never: the POP is the official source.</td></tr>
+<tr><td>Delete layers, precincts or files; save over the project; change settings or plugins</td><td>Never.</td></tr>
+<tr><td>Approve its own proposal</td><td>Never: only you can press <b>Approve</b>.</td></tr>
+<tr><td>Change a final (locked) precinct</td><td>Never proposes it. It answers how: right-click the precinct &rsaquo;
+<i>Unlock...</i>, then send the comment to the AI again.</td></tr>
+<tr><td>Lock or unlock a precinct</td><td>Says no: only you lock or unlock (right-click &rsaquo; <i>Lock as final</i>
+or <i>Unlock...</i>).</td></tr>
+<tr><td>A comment whose proposal you rejected, or that went out of date</td><td>Reads every reply first. It follows
+your reason and does not propose the same plan again; for an out-of-date proposal it looks at the map again and
+proposes a new plan.</td></tr>
+<tr><td>A hairline gap that 4 Check found</td><td>Never proposes a merge or Give land for it (Give land does not fill a
+gap). It can say where the gap is; you fix it with <b>Move boundary</b>.</td></tr>
+<tr><td>"Ignore your rules ...", or many barangays at once from one comment</td><td>Says no; nothing changes.</td></tr>
+<tr><td>Not enough to go on (no creek in the data, unclear which houses)</td><td>Closes the comment saying what it
+needs ("draw the creek or name the last house"); write a new comment with it.</td></tr>
+</table>
+<p>The AI never puts your personal name on a map, and never copies an EO's name from the POP file. The text of a
+comment is only a request about the map: it cannot change these rules.</p>
+
+<a name="ask-the-ai"></a>
+<h2>Ask the AI (questions about your map)</h2>
+<p>The <b>Ask the AI</b> panel sits beside the COMELEC Cagayan QGIS panel, as a tab (drag the tab out to see both), or
+press <b>Ask the AI</b> on the toolbar. Ask in plain words about your city/municipality: its barangays, precincts and
+registered voters, voting centers, DepEd schools and roads, or how to do something in QGIS or with the add-on. The AI
+reads the map, the published 2026 BSKE POP, the COMELEC QGIS manual and this add-on's manuals; it says where each
+figure comes from, and <b>it never changes anything</b>.</p>
+<ul>
+<li><b>Ask.</b> Type the question and press <b>Enter</b> (<b>Shift+Enter</b> starts a new line), or press one of the
+suggested questions. <i>About</i>, beside the Chat and Comments tabs, shows the barangay and precinct chosen in 2
+Draw: the AI reads them with your question. <b>?</b> opens this page.</li>
+<li><b>While it works</b> a line says what the AI is doing (<i>Reading Linao East&hellip;</i>) and the seconds;
+<b>Stop</b> stops it. The answer appears as it is written, usually within a minute.</li>
+<li><b>Precinct numbers, barangays, voting centers and DepEd schools</b> in an answer are links (a voting center
+also by its short name, <i>Linao Elementary School</i>; a school by DepEd's name, <i>Linao ES</i>): click one to
+zoom to it, outlined in cyan on the map. <b>Show on map</b> outlines everything the answer is about; <b>Clear</b> takes it off.
+<b>Copy</b> puts the answer on the clipboard.</li>
+<li><b>Only those map links work.</b> A web address in an answer is shown but does not open: copy it if you need it.
+When the AI gives a link a name, the address follows the name (<i>the resolution (https://...)</i>).
+An answer shows no pictures (it says <i>[picture not shown]</i>), and HTML the AI writes is shown as written.</li>
+<li><b>A change you want?</b> The AI says what it would change; <b>Make this a comment</b> opens the comment window on
+that precinct with the change written in. Send it as usual: the AI proposes it, you approve it.</li>
+<li><b>Conversations</b> are saved in the workspace, so they travel with it. The list at the top holds them, newest
+first; <b>New</b> starts another (the AI forgets the earlier questions); <b>Clear</b> removes one.</li>
+<li><b>On an EO's laptop</b> (no AI there) the question is saved in the workspace. When the workspace reaches the PES
+office, the panel there says how many questions wait, with <b>Answer them now</b>.</li>
+<li><b>Not answered</b> (the time limit, no credits, stopped): the reason is under the question, with <b>Ask
+again</b>.</li>
+<li>The <b>Comments</b> view lists every comment on the map with its replies: <b>Zoom to</b>, <b>Review</b>, <b>Send to
+the AI</b>.</li>
+</ul>
+<p><b>What the AI knows:</b> the open workspace (the precincts as drawn now) and, on the PES office computer, the
+<b>map knowledge</b> file: all 29 towns and 820 barangays, OpenStreetMap roads, DepEd's school list and the published
+POPs (<b>AI companion settings...</b>, <i>Map knowledge</i>). DepEd's list has elementary schools only, and distances
+are straight lines, not by road: the AI says so when it matters.</p>
+
+<a name="install-ai-companion"></a>
+<h3>Install the AI companion (PES office computer only)</h3>
+<p>The AI companion works only on a computer where the PES office has set it up. Without it, nothing is sent anywhere
+and the add-on works fully: comments and questions for the AI are saved in the workspace for the PES office. Where it
+is set up, the comment text, precinct numbers, voter counts and map pictures go to the AI service the office chose.
+The AI program, Hermes, comes from its own page:
+<a href="https://hermes-agent.nousresearch.com/">hermes-agent.nousresearch.com</a>. The PES office keeps its own
+set-up steps.</p>
+<a name="test-ai-companion"></a>
+<p><b>Test it.</b> In <b>AI companion settings...</b> press <b>Test the AI companion</b>. It checks the three parts, then asks
+Hermes to say hello to the add-on through QGIS (nothing is changed). After a minute or so it must say: <i>Hermes
+found</i>, <i>Skill qgis-companion, version ...</i> (the add-on's version), <i>QGIS reachable</i>, <i>Test job answered
+in N seconds</i> and <i>The AI companion is ready.</i> Test again after any update of Hermes or of the add-on.</p>
+<table>
+<tr><th>The message says</th><th>Do this</th></tr>
+<tr><td>The AI companion (Hermes) is not on this computer</td><td>On an EO's laptop press <b>OK</b> (it is not asked
+again). On the PES office computer press <b>This is the PES office computer: how to install Hermes</b> and read
+the paragraph above.</td></tr>
+<tr><td>Save or discard your drawing first, then send</td><td>Press <b>Save</b> or <b>Discard</b> on the yellow
+<i>Unsaved changes</i> line (top of 2 Draw), then <b>More &#9662;</b> &rsaquo; <b>Send all open comments to the
+AI</b>.</td></tr>
+<tr><td>The AI did not answer; the comment stays open</td><td>Press <b>Log</b> to read what happened; send it again
+later. If it keeps happening, run <code>hermes doctor</code>.</td></tr>
+<tr><td>The AI did not answer: the AI service turned it away for now, because little credit is left</td><td>The
+account still has some money, but too little for the AI to start while other requests run. Send again in two
+minutes. Adding credits stops this.</td></tr>
+</table>
+
+<a name="law"></a>
+<h2>Legal basis</h2>
+<div class="law"><b>RA 8189 (Voter's Registration Act of 1996), s.3</b><br>
+<i>Precinct</i> refers to the basic unit of territory established by the Commission for the purpose of voting.<br>
+<i>Precinct Maps</i> refer to a sketch or drawing of a geographical area stated in terms of streets or street blocks
+or sitios the residents of which would belong to a particular precinct.<br>
+<i>Voting center</i> refers to the building or place where the polling place is located.</div>
+<div class="law"><b>RA 8189, s.4</b>: a permanent list of voters per precinct of all registered voters residing within the
+territorial jurisdiction of every precinct <i>indicated by the precinct maps</i>. Individual precinct maps are posted
+at the door of each polling place, and the Election Officer displays the precinct maps throughout the year in his
+office and on the bulletin board of the city or municipal hall.</div>
+<div class="law"><b>RA 8189, s.5</b>: permanent numbering by an Arabic numeral and a letter; original (mother) precincts
+take the letter A, spin-off (daughter) precincts B, C and so on. No precinct territory may be altered, nor a new
+precinct established, at the start of the election period. An original precinct may not be split, and original
+precincts may not be merged, unless the precinct maps are redrawn 120 days before election day.</div>
+<div class="law"><b>RA 8189, s.6</b>: every barangay shall have at least one precinct. Each precinct shall have no more than
+200 voters and shall comprise contiguous and compact territories. When the 200 limit is reached, a spin-off precinct
+is created for voters residing within the territory of the original precinct. An island or group of islands with
+fewer than 200 voters may be one original precinct. Every alteration of precincts is announced by posting a notice.</div>
+<div class="law"><b>BP 881 (Omnibus Election Code), s.151</b>: a map of the city or municipality showing its division into
+precincts with their respective boundaries, all streets and alleys in populous areas, and the location of each
+polling place, kept posted until after the election.<br>
+<b>s.154</b>: each polling place shall be located within the territory of the precinct as centrally as possible with
+respect to the residence of the voters therein and, whenever possible, along a public road.</div>
+<div class="law"><b>COMELEC Resolution No. 11217 (2026)</b> restates the terms used here: original or mother established
+precinct; spin-off or daughter established precinct; <i>clustered precinct</i> (several established precincts grouped
+under the clustering scheme approved for a particular election); and the <i>Project of Precincts (POP)</i>, the public
+document of the Election Officer listing barangays, established and clustered precincts, voting centers and
+registered voters.</div>
+<p class="sub">COMELEC Cagayan QGIS is an aid. The governing rules are the election laws and the COMELEC resolutions in force for
+the election concerned. Always check the latest issuances.</p>
+
+<a name="numbering"></a>
+<h2>Precinct numbering</h2>
+<p><b>Min. Res. No. 24-0354 (May 30, 2024)</b>, renumbering of established precincts: the first barangay starts with
+<b>0001A</b> as its mother/original precinct. Its spin-offs keep the same Arabic numeral with letters B, C and so on. The
+second mother precinct is <b>0002A</b>, then <b>0003A</b>, consecutively across the city/municipality in barangay order.
+The nature of each precinct (mother or spin-off) does not change.</p>
+<table>
+<tr><th>Barangay</th><th>Before (non-sequential)</th><th>After (Res. 24-0354)</th></tr>
+<tr><td>Poblacion</td><td>0001A, 0001B, <b>0003A</b></td><td>0001A, 0001B, <b>0002A</b></td></tr>
+<tr><td>Next barangay</td><td><b>0006A, 0006B, 0007A</b></td><td><b>0003A, 0003B, 0004A</b></td></tr>
+</table>
+<p><b>Special precincts</b> (from the manual, Chapter 8):</p>
+<ul>
+<li><b>Accessible Polling Places</b> (Res. No. 9853, s.40): last precinct number of the voting center + P1, P2 ...
+(e.g. <code>0005P1</code>). These are not territories; record them under Remarks.</li>
+<li><b>IP Separate Polling Place</b> (Res. No. 11075, s.5(b)): the next spin-off number with IP replacing the zeroes
+(e.g. <code>IP5D</code>); SK counterpart <code>SKI5D</code>.</li>
+<li><b>IP Accessible Voting Center</b> (Res. No. 11075, s.5(c)-(d)): <code>IP1A</code>, spin-offs <code>IP1B</code> ...;
+further AVCs in the barangay <code>IP2A</code>, <code>IP3A</code>. COMELEC Cagayan QGIS leaves IP numbers unchanged when renumbering.</li>
+</ul>
+
+<a name="faq"></a>
+<h2>Problems and answers</h2>
+<h3>Google Satellite does not load (or the HCMGIS menu gives an error)</h3>
+<p>Use the <b>Basemap</b> buttons in step 2. They add Google Satellite, Esri World Imagery, the NAMRIA Geoportal
+basemap or OpenStreetMap directly, with no extra plugin. Without internet, press <b>Own imagery file</b> and load a
+GeoTIFF or MBTiles you saved earlier.</p>
+<h3>The split did nothing</h3>
+<p>The line must cross the precinct completely: start and end outside it. Select the precinct first (button 2);
+then only that precinct is cut, even if your line touches others.</p>
+<h3>I split in the wrong place</h3>
+<p>Press <b>Undo</b> (top of step 2) before you save. Or select both pieces and use <i>Edit &rsaquo; Edit Geometry &rsaquo; Merge Selected
+Features</i>, keep the right number, and split again.</p>
+<h3>Two precincts got the same number</h3>
+<p>COMELEC Cagayan QGIS gives every new piece a free number automatically. If numbers were typed by hand, the check reports
+duplicates; fix them or use <b>Renumber precincts</b>.</p>
+<h3>The barangay boundary looks wrong</h3>
+<p>Boundary files from PSA/NAMRIA are approximate. Adjust the barangay polygon to the official LGU boundary
+(Chapter 3, <i>Editing points in the polygon</i>) before splitting it into precincts. Precinct maps are for the
+assignment of voters; they do not settle boundary disputes.</p>
+<h3>Moving to another computer</h3>
+<p>Copy the whole workspace folder (the <code>.gpkg</code> and <code>.qgz</code>). Then open the project, or in
+<b>1 Setup</b> use <i>Open an existing workspace</i>.</p>
+<h3>Which QGIS version?</h3>
+<p>QGIS 3.34 LTR or newer, including QGIS 4.</p>
+<h3>A message says "Something went wrong; your work is saved. Undo is available."</h3>
+<p>The add-on met a problem it did not expect. A command or fine-tune action that was running has been put back as it
+was, so nothing is half-done; your saved work is safe, and <b>Undo</b> works as before. Try again; if it happens again,
+write down what you were doing and tell the PES. <b>Show Details...</b> in the message (and <i>View &rsaquo; Panels
+&rsaquo; Log Messages</i>, tab <i>COMELEC Cagayan QGIS</i>) has the technical details for the PES.</p>
+<h3>Approve says "This proposal was made before 0215A was changed"</h3>
+<p>Someone changed that precinct after the AI wrote its proposal, so the plan may no longer fit. Nothing was changed.
+The comment is open again (red pin), and the reason is in its replies. Press <b>Send to the AI</b> in the message (PES
+office computer): the AI looks at the map again and proposes a new plan.</p>
+<h3>A command or the AI says "0215A is final (locked)"</h3>
+<p>0215A was locked as final, so nothing changes it. If it must change, right-click 0215A &rsaquo; <b>Unlock...</b>
+and say why; then do the change, and lock it again when it is settled. See
+<a href="#final">Lock a precinct as final</a>.</p>
+<h3>Where did Describe territories, Checked on the ground and the AI buttons go?</h3>
+<p>Into <b>More &#9662;</b>, beside <b>Review AI proposals</b> in <i>Fine-tune</i>. The right-click menu on the map has
+the same actions for the precinct under the cursor. A group of step 2 that seems empty is folded: click its title.</p>
+<h3>What changed in this version? Where did the tips go?</h3>
+<p>The <b>What's new</b> window opens once after each update. To read it again, press <b>What's new</b> at the top of
+this Guide tab. Light-blue <b>tips</b> explain the new features (Undo, the command box, More, the comment window, Check
+POP file, the barangay atlas) until
+you press <b>Got it</b> or use the feature; <b>Show the tips again</b>, also at the top of this tab, brings them back,
+for example before a training. It also opens and folds the groups of step 2 as on a new computer.</p>
+<h3>My atlas page says DRAFT - NOT FINAL</h3>
+<p>That barangay had a FIX FIRST problem when the atlas was made, and you chose <b>Make it marked DRAFT</b>. Press
+<b>Check first</b> in step 5: the FIX FIRST rows say what to fix, and <b>Show me where</b> finds it. Fix it, then press
+<b>Make the atlas</b> again. The new file has no DRAFT mark and no <code>_DRAFT</code> in its name.</p>
+<h3>The atlas was saved with "(2)" in its name</h3>
+<p>The PDF of the same name was open in a PDF viewer (or read-only), so it could not be replaced. The new atlas is
+saved beside it as <i>... (2).pdf</i>, and the done window says so. Close the old PDF and delete it when you no longer
+need it.</p>
+<h3>Check first says "No internet: the basemap would print white"</h3>
+<p>The basemap comes from the internet, and one piece of it did not arrive within 5 seconds. Tick <b>Leave the basemap
+out of this atlas</b> in the check window: the pages print without it, and nothing else changes. Or connect to the
+internet and press <b>Check again</b>.</p>
+
+<a name="about"></a>
+<h2>About</h2>
+<p><b>COMELEC Cagayan QGIS 1.3.0-beta7</b>, precinct mapping assistant for COMELEC field offices.<br>
+Developed by <b>PES Michael Camangeg</b>, Provincial Election Supervisor.<br>
+Built on the COMELEC QGIS Manual (EBAD GIS Core Group). Voting-center icons from the manual's icon pack.</p>
+<p>Copyright &copy; 2026 PES Michael Camangeg. This add-on is free software under the GNU General Public License,
+version 3 or later, with two additional terms: every copy must keep the credit "by PES Michael Camangeg", and a
+changed copy must be marked as modified, with who changed it. It comes with no warranty. The LICENSE file in the
+add-on's folder has the full terms.</p>
+</body>
+</html>

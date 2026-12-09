@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#0b3d91"/>
+  <!-- folded map: three panels -->
+  <path d="M10 22 L24 16 L40 22 L54 16 L54 50 L40 56 L24 50 L10 56 Z" fill="#ffffff"/>
+  <path d="M24 16 L24 50 M40 22 L40 56" stroke="#0b3d91" stroke-width="1.6" fill="none"/>
+  <!-- precinct lines -->
+  <path d="M10 38 L24 34 L32 40 L40 37 L54 33" stroke="#e8b400" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+  <!-- map pin with check -->
+  <path d="M32 6 C24.8 6 20 11.4 20 17.6 C20 25.6 32 36 32 36 C32 36 44 25.6 44 17.6 C44 11.4 39.2 6 32 6 Z" fill="#d62828" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M26.2 17.6 L30.4 21.6 L38 13.6" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

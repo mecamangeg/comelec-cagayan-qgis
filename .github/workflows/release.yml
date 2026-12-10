@@ -1,18 +1,48 @@
 name: Release
 
-# A version tag (v1.3.0-beta9, v1.3.0, ...) makes the GitHub release with the add-on's ZIP and, once the
+# A version tag (v1.3.0-beta10, v1.3.0, ...) makes the GitHub release with the add-on's ZIP and, when the
 # QGIS_PLUGIN_TOKEN secret exists, uploads the same ZIP to QGIS's plugin list as a new version.
+# Run it by hand (Actions > Release > Run workflow) to check only that plugins.qgis.org accepts the token.
 # The tests run before the tag, on the project's own machine (they need data that is not public).
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  PLUGIN_PAGE: https://plugins.qgis.org/plugins/precinct_maker
+  PLUGIN_API: https://plugins.qgis.org/plugins/api/precinct_maker/version/add/
+
 jobs:
+  token:
+    runs-on: ubuntu-latest
+    env:
+      QGIS_PLUGIN_TOKEN: ${{ secrets.QGIS_PLUGIN_TOKEN }}
+    steps:
+      - name: Check plugins.qgis.org accepts the token
+        if: env.QGIS_PLUGIN_TOKEN != ''
+        run: |
+          # A POST without a ZIP adds nothing: plugins.qgis.org refuses a bad token (403) and answers a good one
+          # with its empty upload form (200).
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${QGIS_PLUGIN_TOKEN}" "$PLUGIN_API")"
+          if [ "$code" != "200" ]; then
+            echo "::error::plugins.qgis.org did not accept the QGIS_PLUGIN_TOKEN secret (HTTP $code). Make a new token on $PLUGIN_PAGE/tokens/ and save it as the secret."
+            exit 1
+          fi
+          echo "plugins.qgis.org accepts the QGIS_PLUGIN_TOKEN secret."
+
+      - name: Say when there is no token
+        if: env.QGIS_PLUGIN_TOKEN == ''
+        run: echo "::notice::No QGIS_PLUGIN_TOKEN secret yet, so the plugin list will not be updated."
+
   release:
+    needs: token
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
       QGIS_PLUGIN_TOKEN: ${{ secrets.QGIS_PLUGIN_TOKEN }}
@@ -51,11 +81,22 @@ jobs:
       - name: Upload to QGIS's plugin list
         if: env.QGIS_PLUGIN_TOKEN != ''
         run: |
-          curl --fail-with-body -sS -X POST \
+          version="${{ steps.meta.outputs.version }}"
+          page="$PLUGIN_PAGE/version/$version/"
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' "$page")" = "200" ]; then
+            echo "::notice::plugins.qgis.org already has $version: $page"
+            exit 0
+          fi
+          flags=()
+          if [ "${{ steps.meta.outputs.experimental }}" = "True" ]; then flags=(-F "experimental=on"); fi
+          code="$(curl -sS -o upload.html -w '%{http_code}' -X POST \
             -H "Authorization: Bearer ${QGIS_PLUGIN_TOKEN}" \
-            -F "package=@comelec_cagayan_qgis-${{ steps.meta.outputs.version }}.zip" \
-            "https://plugins.qgis.org/plugins/precinct_maker/version/add/api/"
-
-      - name: Say when the upload was skipped
-        if: env.QGIS_PLUGIN_TOKEN == ''
-        run: echo "::notice::No QGIS_PLUGIN_TOKEN secret yet, so the plugin list was not updated."
+            -F "package=@comelec_cagayan_qgis-$version.zip" "${flags[@]}" "$PLUGIN_API")"
+          # A new version redirects (302) to the plugin's page; a refused ZIP gets the form back (200) with the
+          # reason, so the version's own page is the proof.
+          if [ "$code" != "302" ] || [ "$(curl -s -o /dev/null -w '%{http_code}' "$page")" != "200" ]; then
+            echo "::error::plugins.qgis.org did not add $version (HTTP $code). Its answer:"
+            sed -e 's/<[^>]*>/ /g' upload.html | tr -s ' \t' | grep -iE "error|invalid|mismatch|already|security|not allowed" | head -20 || true
+            exit 1
+          fi
+          echo "plugins.qgis.org has $version, awaiting its approval if the plugin is new: $page"

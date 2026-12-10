@@ -22,7 +22,7 @@ from qgis.core import (QgsApplication, QgsFillSymbol, QgsLayoutExporter, QgsLayo
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
 
-from .compat import distance_unit_meters, text_format
+from .compat import distance_unit_meters, no_geometry_flag, text_format
 from .styles import ATLAS_BRGY_KEY, BRGY_KEY, HIGHLIGHT
 
 NAMES = {"barangay": "COMELEC Cagayan QGIS - Barangay precinct maps",
@@ -40,6 +40,45 @@ GRID_STEPS_MIN = (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60)   # grid intervals in 
 def _move(item, x, y, w, h):
     item.attemptMove(QgsLayoutPoint(x, y, MM))
     item.attemptResize(QgsLayoutSize(w, h, MM))
+
+
+# Question 16 (the PES, 10 Dec: "smaller map"): a barangay with LONG_TABLE precincts or more prints its precinct table
+# under the map, as wide as the map, and the map is made shorter by what the table needs. In Tuguegarao City every
+# barangay of 9 precincts or fewer fits its table beside the map, some of 10 do not, and every one of 13 or more ran
+# on to a second or third page. Sizes are millimetres on A3 and scale with the paper.
+LONG_TABLE = 10
+ROW_MM = 4.6            # one precinct row on one line (6.5 pt text with its margins), with room for a few that wrap
+UNDER_HEAD_MM = 14.0    # the space above the map's bottom edge, the table's title and its column headings
+MIN_MAP_MM = 120.0      # the map is never shorter
+MAX_UNDER = 24          # the most precincts the table under the map holds on one page (25 rows fit at A3); a barangay
+                        # with more gets the shortest map and a table that continues on the next pages (Check first
+                        # says so)
+
+
+def long_table_expression():
+    """True on a page whose barangay prints its precinct table under the map: the drawn mother precincts the totals
+    count (TOT_M_PRC, as the table lists them), read from the atlas feature so it works in a table's filter too."""
+    return f"coalesce(attribute(@atlas_feature, 'TOT_M_PRC'), 0) >= {LONG_TABLE}"
+
+
+def _data_defined(item, name, expr):
+    """A position, size or other property of a layout item evaluated on each atlas page."""
+    from qgis.core import QgsLayoutObject, QgsProperty
+    prop = getattr(getattr(QgsLayoutObject, "DataDefinedProperty", QgsLayoutObject), name)
+    item.dataDefinedProperties().setProperty(prop, QgsProperty.fromExpression(expr))
+    item.refreshDataDefinedProperty(prop)
+
+
+def _most_precincts(ws):
+    """The most precincts (TOT_M_PRC) of any barangay of the town."""
+    from qgis.core import QgsFeatureRequest
+    req = QgsFeatureRequest().setFlags(no_geometry_flag()).setSubsetOfAttributes(["TOT_M_PRC"], ws.barangays.fields())
+    return max((int(f["TOT_M_PRC"] or 0) for f in ws.barangays.getFeatures(req)), default=0)
+
+
+def _shown_when(item, expr):
+    """The item prints only on the pages where expr is true (it stays in the layout, so the designer shows it)."""
+    _data_defined(item, "ExcludeFromExports", f"NOT ({expr})")
 
 
 def _label(layout, text, x, y, w, h, size, bold=False, align="left", valign="top", color="#000000",
@@ -181,8 +220,10 @@ def _legend(layout, map_item, layers, x, y, w, h, title="LEGEND", font=8, column
     return leg
 
 
-def _table(layout, layer, columns, x, y, w, h, feature_filter=None, sort_expr=None, font=7):
-    """columns: [(heading, expression, width_mm)]. Expressions use coalesce() so empty cells print blank."""
+def _table(layout, layer, columns, x, y, w, h, feature_filter=None, sort_expr=None, font=7, k=1.0):
+    """columns: [(heading, expression, width_mm)]. Expressions use coalesce() so empty cells print blank. k scales
+    the cell margins and grid lines with the paper, as font does, so a table on A4 is the A3 one made smaller and
+    holds the same rows (with margins of a fixed size, A4 rows were a tenth taller and long tables ran on)."""
     table = QgsLayoutItemAttributeTable.create(layout)
     layout.addMultiFrame(table)
     table.setVectorLayer(layer)
@@ -205,7 +246,8 @@ def _table(layout, layer, columns, x, y, w, h, feature_filter=None, sort_expr=No
         table.setFilterFeatures(True)
         table.setFeatureFilter(feature_filter)
     table.setMaximumNumberOfFeatures(1000)
-    table.setCellMargin(0.8)
+    table.setCellMargin(0.8 * k)
+    table.setGridStrokeWidth(table.gridStrokeWidth() * k)
     table.setWrapBehavior(QgsLayoutTable.WrapBehavior.WrapText)
     if hasattr(table, "setContentTextFormat"):
         table.setHeaderTextFormat(text_format(font, bold=True))
@@ -320,8 +362,12 @@ def _footnote(s, legal):
 
 # --------------------------------------------------------------------------- layouts
 
-def barangay_layout(ws, s, project=None):
+def barangay_layout(ws, s, project=None, measure=False):
+    """The Barangay precinct maps (atlas). measure=True leaves out every item that does not set where the main map
+    and the precinct tables are or how big: Check first seeks each page of that copy (atlas._measure_pages), since a
+    seek refreshes every item of a layout."""
     project = project or QgsProject.instance()
+    deco = not measure
     paper = s.get("paper", "A3")
     W, H = PAPERS[paper]
     k = W / 420.0  # design at A3, scale to other papers
@@ -331,16 +377,18 @@ def barangay_layout(ws, s, project=None):
     map_w = W - 3 * mgn - right_w
     rx = mgn * 2 + map_w
 
-    _box(lay, mgn / 2, mgn / 2, W - mgn, H - mgn, fill="255,255,255,0", width=0.6)
-    _header(lay, ws, s, mgn, mgn, map_w, k)
-    _label(lay, "PRECINCT MAP OF BARANGAY [% upper(\"BRGY\") %]", mgn, mgn + 18 * k, map_w, 12 * k, 22 * k,
-           bold=True, align="center", valign="middle")
+    if deco:
+        _box(lay, mgn / 2, mgn / 2, W - mgn, H - mgn, fill="255,255,255,0", width=0.6)
+        _header(lay, ws, s, mgn, mgn, map_w, k)
+        _label(lay, "PRECINCT MAP OF BARANGAY [% upper(\"BRGY\") %]", mgn, mgn + 18 * k, map_w, 12 * k, 22 * k,
+               bold=True, align="center", valign="middle")
 
     layers = [ws.voting_centers, ws.places, ws.roads, ws.precincts, ws.barangays, ws.aor]
     base = _basemap(project) if s.get("basemap", True) else None
     top = mgn + 32 * k
     if s.get("draft_keys"):        # the barangay atlas: room for the DRAFT band above the map, never over it
-        _draft_mark(lay, s["draft_keys"], mgn, top, map_w, 8 * k, k)
+        if deco:
+            _draft_mark(lay, s["draft_keys"], mgn, top, map_w, 8 * k, k)
         top += 10 * k
     main = _map(lay, mgn, top, map_w, H - mgn - top, layers + ([base] if base else []),
                 ws.crs, "main_map", ws.aor.extent())
@@ -349,59 +397,108 @@ def barangay_layout(ws, s, project=None):
     main.setAtlasMargin(0.08)
 
     y = mgn
-    _label(lay, "[% upper(\"BRGY\") %]", rx, y, right_w, 9 * k, 16 * k, bold=True, align="center")
-    y += 9 * k
-    _label(lay, f"{_esc(ws.meta.get('CITY_MUN', ''))}, {_esc(ws.meta.get('PROV', ''))}", rx, y, right_w, 6 * k,
-           10 * k, align="center")
-    y += 7 * k
-    _label(lay, "PSGC: [% coalesce(\"BRGY_CODE\", '-') %]   |   Precincts: [% coalesce(\"TOT_M_PRC\", 0) %] mother, "
-                "[% coalesce(\"TOT_D_PRC\", 0) %] spin-off   |   Clustered: [% coalesce(\"TOT_CPS\", 0) %]   |   "
-                "Registered voters: [% format_number(coalesce(\"TOT_RV\", 0), 0) %]",
-           rx, y, right_w, 10 * k, 7.5 * k, align="center")
-    y += 12 * k
+    if deco:
+        _label(lay, "[% upper(\"BRGY\") %]", rx, y, right_w, 9 * k, 16 * k, bold=True, align="center")
+        _label(lay, f"{_esc(ws.meta.get('CITY_MUN', ''))}, {_esc(ws.meta.get('PROV', ''))}", rx, y + 9 * k, right_w,
+               6 * k, 10 * k, align="center")
+        _label(lay, "PSGC: [% coalesce(\"BRGY_CODE\", '-') %]   |   Precincts: [% coalesce(\"TOT_M_PRC\", 0) %] "
+                    "mother, [% coalesce(\"TOT_D_PRC\", 0) %] spin-off   |   Clustered: [% coalesce(\"TOT_CPS\", 0) %]"
+                    "   |   Registered voters: [% format_number(coalesce(\"TOT_RV\", 0), 0) %]",
+               rx, y + 16 * k, right_w, 10 * k, 7.5 * k, align="center")
+    y += 28 * k
 
     loc_h = 50 * k
-    locator = _map(lay, rx, y, right_w, loc_h, [ws.barangays, ws.aor], ws.crs, "location_map")
-    locator.setKeepLayerStyles(True)
-    locator.setLayerStyleOverrides({ws.barangays.id(): _locator_style(ws.barangays)})
-    ext = QgsRectangle(ws.aor.extent())
-    ext.scale(1.08)
-    locator.zoomToExtent(ext)
-    _label(lay, "LOCATION MAP", rx + 1.5 * k, y + 1 * k, 40 * k, 6 * k, 9 * k, bold=True)
+    if deco:
+        locator = _map(lay, rx, y, right_w, loc_h, [ws.barangays, ws.aor], ws.crs, "location_map")
+        locator.setKeepLayerStyles(True)
+        locator.setLayerStyleOverrides({ws.barangays.id(): _locator_style(ws.barangays)})
+        ext = QgsRectangle(ws.aor.extent())
+        ext.scale(1.08)
+        locator.zoomToExtent(ext)
+        _label(lay, "LOCATION MAP", rx + 1.5 * k, y + 1 * k, 40 * k, 6 * k, 9 * k, bold=True)
     y += loc_h + 3 * k
 
-    _north_arrow(lay, main, rx, y, 16 * k)
+    if deco:
+        _north_arrow(lay, main, rx, y, 16 * k)
     sb = _scalebar(lay, main, rx + 20 * k, y + 1 * k, right_w - 20 * k, 10 * k, font=7 * k)
-    sy = _under(sb)
-    _label(lay, "SCALE 1:[% format_number(item_variables('main_map')['map_scale'], 0) %]",
-           rx + 20 * k, sy, right_w - 20 * k, 5 * k, 8 * k)
-    _label(lay, "Coordinate Reference System: [% item_variables('main_map')['map_crs'] %] - "
-                "[% item_variables('main_map')['map_crs_description'] %]",
-           rx + 20 * k, sy + 4.5 * k, right_w - 20 * k, 5 * k, 7 * k)
+    sy = _under(sb)       # the scale bar's real height places the legend and the table below it
+    if deco:
+        _label(lay, "SCALE 1:[% format_number(item_variables('main_map')['map_scale'], 0) %]",
+               rx + 20 * k, sy, right_w - 20 * k, 5 * k, 8 * k)
+        _label(lay, "Coordinate Reference System: [% item_variables('main_map')['map_crs'] %] - "
+                    "[% item_variables('main_map')['map_crs_description'] %]",
+               rx + 20 * k, sy + 4.5 * k, right_w - 20 * k, 5 * k, 7 * k)
+    else:
+        sb.setLinkedMap(None)   # measured; it need not follow the map on every page
     y = max(y + 21 * k, sy + 10 * k)
 
     leg_h = 42 * k  # title + 5 rows of 2: the symbols one barangay normally shows
-    _legend(lay, main, [ws.precincts, ws.voting_centers, ws.barangays, ws.places, ws.roads], rx, y, right_w,
-            leg_h, font=7.5 * k)
+    if deco:
+        _legend(lay, main, [ws.precincts, ws.voting_centers, ws.barangays, ws.places, ws.roads], rx, y, right_w,
+                leg_h, font=7.5 * k)
     y += leg_h + 2 * k
 
     foot_h = 46 * k  # signatures, then up to 7 footnote lines
     tbl_h = H - mgn - foot_h - y - 2 * k
-    _label(lay, "PRECINCTS IN THIS BARANGAY", rx, y, right_w, 5 * k, 9 * k, bold=True)
     # Territory descriptions run to ten lines each, so they stay on the precinct (door) maps; here they
     # pushed all but two precincts onto extra pages.
-    widths = _fit([13, 19, 14, 10, 62], right_w)
-    _table(lay, ws.precincts,
-           list(zip(["Precinct", "Spin-offs", "Clustered", "Voters", "Voting center"],
-                    ['"PRC_NO"', "coalesce(\"SPIN_OFFS\", '')", "coalesce(\"CP_NO\", '')",
-                     "coalesce(to_string(\"TOT_RV\"), '')", "coalesce(\"VC_NAME\", '')"], widths)),
-           rx, y + 5.5 * k, right_w, tbl_h - 5.5 * k,
-           feature_filter=f"{BRGY_KEY} = {ATLAS_BRGY_KEY}", sort_expr='"PRC_NO"', font=6.5 * k)
+    heads = ["Precinct", "Spin-offs", "Clustered", "Voters", "Voting center"]
+    exprs = ['"PRC_NO"', "coalesce(\"SPIN_OFFS\", '')", "coalesce(\"CP_NO\", '')",
+             "coalesce(to_string(\"TOT_RV\"), '')", "coalesce(\"VC_NAME\", '')"]
+    shares = [13, 19, 14, 10, 62]
+    # Question 16: a barangay with LONG_TABLE precincts or more prints its table under a smaller map, as wide as the
+    # map, so each voting center stays on one line and the table fits the page; the others keep it in this column.
+    long_ = long_table_expression()
+    side = _table(lay, ws.precincts, list(zip(heads, exprs, _fit(shares, right_w, 0.8 * k))), rx, y + 5.5 * k,
+                  right_w, tbl_h - 5.5 * k, feature_filter=f"NOT ({long_}) AND {BRGY_KEY} = {ATLAS_BRGY_KEY}",
+                  sort_expr='"PRC_NO"', font=6.5 * k, k=k)
+    _shown_when(side.frame(0), f"NOT ({long_})")
+    if deco:
+        _shown_when(_label(lay, "PRECINCTS IN THIS BARANGAY", rx, y, right_w, 5 * k, 9 * k, bold=True),
+                    f"NOT ({long_})")
+        _shown_when(_label(lay, "PRECINCTS IN THIS BARANGAY: in the table under the map.", rx, y, right_w, 5 * k,
+                           9 * k, bold=True), long_)
 
-    fy = H - mgn - foot_h
-    _signatures(lay, s, rx, fy, right_w, k)
-    _label(lay, _footnote(s, "Prepared pursuant to Sec. 4, R.A. No. 8189 and Sec. 151, B.P. Blg. 881."),
-           rx, fy + 25 * k, right_w, foot_h - 25 * k, 6 * k, color="#333333")
+    full_h = H - mgn - top
+    rows = "coalesce(attribute(@atlas_feature, 'TOT_M_PRC'), 0)"
+    many = f"{rows} > {MAX_UNDER}"
+    # 10 to MAX_UNDER precincts: the map is shorter by what the table needs, and the table's one frame follows it.
+    # More: the shortest map, and a table of fixed size that continues on extra pages in frames the same size (QGIS
+    # copies a frame's size into the next, so that table's frame is never resized page by page).
+    shrink = (f"(CASE WHEN {many} THEN {full_h - MIN_MAP_MM * k:.2f} WHEN {long_} THEN {UNDER_HEAD_MM * k:.2f} + "
+              f"{rows} * {ROW_MM * k:.2f} ELSE 0 END)")
+    _data_defined(main, "ItemHeight", f"{full_h:.2f} - {shrink}")
+    room = f"max({UNDER_HEAD_MM * k + ROW_MM * k:.2f}, {shrink})"      # under the map; only shown when there
+    under_y = f"{top + full_h:.2f} - {room}"
+    columns = list(zip(heads, exprs, _fit(shares, map_w, 0.8 * k)))
+    # Each table is refreshed on every page, so a town gets only the ones its barangays need (the totals are counted
+    # before a layout is made: build_all and plan_atlas recompute them first).
+    most = _most_precincts(ws)
+    under_tables = []
+    if most >= LONG_TABLE:
+        under = _table(lay, ws.precincts, columns, mgn, top + full_h - 14 * k, map_w, 14 * k,
+                       feature_filter=f"({long_}) AND NOT ({many}) AND {BRGY_KEY} = {ATLAS_BRGY_KEY}",
+                       sort_expr='"PRC_NO"', font=6.5 * k, k=k)
+        _data_defined(under.frame(0), "PositionY", f"{under_y} + {7.5 * k:.2f}")
+        _data_defined(under.frame(0), "ItemHeight", f"{room} - {7.5 * k:.2f}")
+        under_tables.append(under)
+    if most > MAX_UNDER:
+        big_y = top + MIN_MAP_MM * k + 7.5 * k
+        under_tables.append(_table(lay, ws.precincts, columns, mgn, big_y, map_w, top + full_h - big_y,
+                                   feature_filter=f"({many}) AND {BRGY_KEY} = {ATLAS_BRGY_KEY}", sort_expr='"PRC_NO"',
+                                   font=6.5 * k, k=k))
+    for t in under_tables:          # empty on the pages where the other table, or the one beside the map, is used
+        t.setEmptyTableBehavior(QgsLayoutTable.EmptyTableMode.HideTable)
+        t.setHeaderMode(QgsLayoutTable.HeaderMode.AllFrames)
+    if deco:
+        under_head = _label(lay, "PRECINCTS IN THIS BARANGAY", mgn, top + full_h - 20 * k, map_w, 5 * k, 9 * k,
+                            bold=True)
+        _data_defined(under_head, "PositionY", f"{under_y} + {2 * k:.2f}")
+        _shown_when(under_head, long_)
+        fy = H - mgn - foot_h
+        _signatures(lay, s, rx, fy, right_w, k)
+        _label(lay, _footnote(s, "Prepared pursuant to Sec. 4, R.A. No. 8189 and Sec. 151, B.P. Blg. 881."),
+               rx, fy + 25 * k, right_w, foot_h - 25 * k, 6 * k, color="#333333")
 
     atlas = lay.atlas()
     atlas.setCoverageLayer(ws.barangays)
@@ -616,13 +713,14 @@ def _manual_north_arrow():
 
 
 def brgymap_layout(ws, s, project=None):
-    """The manual's Chapter 7 atlas, one page per barangay of the area (the barangays need no precincts)."""
+    """The manual's Chapter 7 atlas, one page per barangay of the area (the barangays need no precincts). transient
+    (the barangay atlas's Chapter 7 choice): never added to the project's layout list, as barangay_layout."""
     import re
     project = project or QgsProject.instance()
     paper = s.get("brgymap_paper", "A2")
     W, H = PAPERS[paper]
     k = W / 594.0  # the manual's A2 landscape; scaled to other papers
-    lay = _new_layout(project, NAMES["brgymap"], paper)
+    lay = _new_layout(project, NAMES["brgymap"], paper, transient=bool(s.get("transient")))
     mgn = 10 * k
     right_w = 135 * k
     rx = W - mgn - right_w

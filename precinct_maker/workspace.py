@@ -21,7 +21,7 @@ ROLE_KEY = "precinct_maker/role"
 # complete and behaves exactly as before; when the file has them, they are loaded with it.
 OPTIONAL_ROLES = ("blocks",)
 META_TABLE = "precinct_maker_meta"
-PLUGIN_VERSION = "1.3.0-beta9"
+PLUGIN_VERSION = "1.3.0-beta10"
 STORAGE_EPSG = 4326  # the COMELEC QGIS Manual / instructor standard
 
 ogr.UseExceptions()
@@ -166,11 +166,23 @@ def build_workspace(src_layer, mapping, citymun_value, out_dir, district="", fee
         return None if v is None or str(v) == "NULL" else str(v)
 
     first = feats[0]
+    cm_code = citymun_code or val(first, "citymun_code")
+    # The district the EO typed wins; else Wikipedia's list (districts.py, Question 14). A town split between
+    # districts (Manila...) has none of its own: each barangay gets its own below.
+    from . import districts
+    typed = (district or "").strip()
+    listed = "" if typed else districts.town_district(cm_code)
+    split = not typed and districts.is_split(cm_code)
+    if listed:
+        log(f"District: {listed} (from Wikipedia's list of legislative districts; check it in 1 Setup)")
+    elif split:
+        log(f"District: {citymun_value} is in {districts.split_count(cm_code)} legislative districts; each "
+            "barangay gets its own (from Wikipedia's list)")
     admin = {
         "REG": val(first, "reg"), "REG_CODE": val(first, "reg_code"),
         "PROV": val(first, "prov"), "PROV_CODE": val(first, "prov_code"),
-        "CITY_MUN": citymun_value, "CM_CODE": citymun_code or val(first, "citymun_code"),
-        "DIST": district or None, "DIST_CODE": None,
+        "CITY_MUN": citymun_value, "CM_CODE": cm_code,
+        "DIST": typed or listed or None, "DIST_CODE": None,
     }
 
     feats.sort(key=lambda f: (val(f, "brgy") or "").upper())
@@ -188,6 +200,8 @@ def build_workspace(src_layer, mapping, citymun_value, out_dir, district="", fee
         g.convertToMultiType()
         geoms.append(g)
         attrs = dict(admin, BRGY=val(f, "brgy"), BRGY_CODE=val(f, "brgy_code"), POP_ORDER=order)
+        if split:
+            attrs["DIST"] = districts.barangay_district(attrs["BRGY_CODE"]) or None
         brgy_rows.append((bytes(g.asWkb()), attrs))
     union = QgsGeometry.unaryUnion(geoms)
     union.convertToMultiType()

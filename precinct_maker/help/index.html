@@ -68,7 +68,8 @@ its name), or use <i>Vector › COMELEC Cagayan QGIS › COMELEC Cagayan QGIS</i
 (CSV or Excel), and, if you have them, a roads file and the DepEd schools file. Their names do not matter.</li>
 <li>In <b>1 Setup</b>, press <b>Start a town...</b> and choose the folder. The add-on lists what it found.</li>
 <li>Choose your province and town. <b>Check my files</b> runs by itself: <b>FIX FIRST</b> rows must be fixed in the
-file (then press <b>Check again</b>); <b>PLEASE CHECK</b> rows do not stop you. Nothing is made yet.</li>
+file (then press <b>Check again</b>); <b>PLEASE CHECK</b> rows do not stop you. Nothing is made yet. Your town's
+legislative district is filled in from Wikipedia's list (under <b>More choices</b>): check it, or type another.</li>
 <li>Choose where to save and press <b>Make my town map</b>. You get <code>&lt;Town&gt;_Precincts.gpkg</code>,
 <code>&lt;Town&gt;_Precincts.qgz</code> and <code>&lt;Town&gt;_start_report.txt</code>.</li>
 <li>Press <b>Open my map</b>. Every territory is <b>TEMPORARY</b>: its land is sized to its share of the POP voters,
@@ -87,7 +88,9 @@ ZIP), the same kit as Cagayan's. Press Start all again after a Stop: the towns a
 <li>In <b>1 Setup</b>, choose it as <i>Barangay boundaries layer</i>. COMELEC Cagayan QGIS recognizes common field names
 (<code>adm4_name</code>, <code>BRGY</code>, <code>adm3_name</code> ...). Check the guesses.</li>
 <li>Choose <b>your city/municipality</b>. The list shows the province too, because many towns share a name.</li>
-<li>Type your district (optional), choose a folder and a basemap, then press <b>Create workspace</b>. (These
+<li>Type your district, or leave it empty: the add-on fills in the legislative district from Wikipedia's list when
+your town is in it, and a city in several districts (Manila, Quezon City...) gets each barangay's own. Choose a
+folder and a basemap, then press <b>Create workspace</b>. (These
 boxes are folded under <b>Choose the files myself</b>: click the title to open them.)</li>
 </ol>
 <p>You get <code>&lt;Town&gt;_Precincts.gpkg</code> (all your data in one file) and
@@ -691,12 +694,21 @@ lists only what is new in the barangay it changed.</li>
 <p>An <b>atlas</b> is one PDF with a page for each barangay: its precincts, the precinct table, the voting centers and
 the signing lines, as the barangay precinct map has always printed them. The box <b>Barangay atlas</b> at the top of
 step 5 makes it with one button.</p>
+<p>A barangay with up to 9 precincts prints its precinct table beside the map. With 10 or more, the table goes
+<b>under the map</b>, as wide as the map, so each voting center stays on one line, and the map is made shorter to
+make room: the more precincts, the shorter the map. Up to 24 precincts fit on one page; with more, the table
+continues on the next pages, and <b>Check first</b> says how many.</p>
 <table>
 <tr><th>In the box</th><th>What it does</th></tr>
+<tr><td><b>Map</b></td><td><i>Barangay precinct map</i> (the precincts, their numbers and the precinct table), or
+<i>Chapter 7 barangay map (as in the manual)</i>: the barangay map of Chapter 7 of the GIS manual, with the barangay,
+its roads and voting centers, a coordinate grid and the location map, and no precincts. The Chapter 7 map gives
+<b>every</b> barangay a page, drawn or not, so it can be printed before any precinct is drawn. It has no FIX FIRST
+rows and is never marked DRAFT. A2 is recommended for it, as in the manual.</td></tr>
 <tr><td><b>Where</b></td><td><i>All barangays</i> (the number is the barangays with precincts), one barangay, or
 <i>Choose several barangays...</i>. The list follows the POP's order and shows each barangay's precincts. A barangay
 with no precincts drawn yet gets no page; the atlas names it.</td></tr>
-<tr><td><b>Paper</b></td><td>A3 is recommended.</td></tr>
+<tr><td><b>Paper</b></td><td>A3 is recommended. A4 and A2 print the same page, smaller or larger.</td></tr>
 <tr><td><b>Show the basemap under the precincts</b></td><td>The basemap of step 2 under the precincts. It needs the
 internet while the atlas is made.</td></tr>
 <tr><td><b>Also one PDF for each barangay</b></td><td>Besides the atlas, one PDF per barangay in a folder of its own,
@@ -716,10 +728,12 @@ barangay. A voting center with no name. No POP loaded (every page). A barangay c
 precincts.</td></tr>
 <tr><td><b>PLEASE CHECK</b></td><td>The page prints with no DRAFT mark; look at it.</td>
 <td>The other warnings of step 4. A clustered number missing on the map. A voting center with no point on the map, or
-a point outside the page. A precinct table that runs onto 2 or 3 pages (the exact number is given). No internet for
+a point outside the page. A barangay of more than 24 precincts, whose table runs onto more pages (the exact
+number is given). No internet for
 the basemap. Unsaved edits. Barangays with no precincts, left out of <i>All barangays</i>.</td></tr>
 <tr><td><b>GOOD TO KNOW</b></td><td>Nothing to do. Hidden until you press <b>Show the notes</b>.</td>
-<td>The information rows of step 4.</td></tr>
+<td>The information rows of step 4. On the Chapter 7 map: the roads with no name, which print without a
+label.</td></tr>
 </table>
 <p>Select a row and press <b>Show me where</b>: the map zooms to the precinct, voting center or barangay. Fix it,
 then press <b>Check again</b>. <b>Save list...</b> saves the rows as a file you can open in Excel. Under the buttons,
@@ -734,7 +748,8 @@ above its map. The file name ends in <code>_DRAFT</code>. Fix the barangay and m
 goes.</li>
 </ul>
 <p>The files: <i>Town_Precinct_Atlas_date.pdf</i> (all barangays), <i>Town_Precinct_Map_Barangay_date.pdf</i> (one
-barangay) and <i>Town_Precinct_Atlas_n_barangays_date.pdf</i> (several). The text in them stays text, so it can be
+barangay) and <i>Town_Precinct_Atlas_n_barangays_date.pdf</i> (several). The Chapter 7 map's files say
+<i>Barangay_Maps</i> and <i>Barangay_Map</i> instead. The text in them stays text, so it can be
 searched. The atlas uses its own page design each time: a layout you changed in the layout designer is never
 replaced.</p>
 <h3>Names on the map</h3>
@@ -765,6 +780,27 @@ map, logo, Prepared by, office address, data sources and disclaimer. Files are n
 <p><b>Export PDFs</b> writes them to the <code>maps</code> folder beside your workspace, one file per page.
 Tick <b>Only ... (chosen in 2 Draw)</b> to make the barangay maps and door maps of the barangay chosen in step 2
 only: quick to print again after a change. The city/municipal map is always the whole area.</p>
+<h3 id="area">Province or district map (provincial office)</h3>
+<p>One PDF for the whole province, for one of its legislative districts, or for the region. The first page shows
+every town shaded by its registered voters, each with its name, number of precincts and voters, and a table: Town,
+Barangays, Precincts, Voters, Drawn, with the totals. Then each town has its own page, its barangays shaded the same
+way. Far islands get a small inset map, at another scale.</p>
+<ol>
+<li>In <b>1 Setup</b>, press <b>Province or district map...</b>.</li>
+<li>Choose the folder with the barangay map and the POP files and press <b>Look</b>. If the POP files are in
+another folder, press <b>My files are in different folders...</b>.</li>
+<li>In <b>Map of</b>, choose the province, one of its legislative districts, or the region.</li>
+<li>Optional: in <b>Drawn in</b>, choose the folder that holds the town folders (made by Start a town or Start
+all). The <b>Drawn</b> column then shows the share of each town's precincts that are drawn; temporary drafts and AI
+drafts do not count. Left empty, Drawn shows "-".</li>
+<li>Choose the paper (<b>A2</b> is recommended) and the folder to save in. Press <b>Check first</b>, then
+<b>Make the PDF</b>.</li>
+</ol>
+<p>A town with no POP yet is FIX FIRST. The map can still be made, but it is marked DRAFT in red, with
+<i>_DRAFT</i> in the file name. The map is titled <i>Towns, precincts and voters</i>. It names the office from the
+data (Office of the Provincial Election Supervisor), never a person. It shows no precinct shapes and no satellite
+picture, and it says that the boundaries are indicative. A district map credits Wikipedia's list of legislative
+districts. The file is named like <i>Cagayan_Towns_Precincts_Voters_date.pdf</i>.</p>
 
 <a name="ai-companion"></a>
 <h2>The AI companion (PES office)</h2>
@@ -1011,9 +1047,12 @@ internet and press <b>Check again</b>.</p>
 
 <a name="about"></a>
 <h2>About</h2>
-<p><b>COMELEC Cagayan QGIS 1.3.0-beta7</b>, precinct mapping assistant for COMELEC field offices.<br>
+<p><b>COMELEC Cagayan QGIS 1.3.0-beta10</b>, precinct mapping assistant for COMELEC field offices.<br>
 Developed by <b>PES Michael Camangeg</b>, Provincial Election Supervisor.<br>
-Built on the COMELEC QGIS Manual (EBAD GIS Core Group). Voting-center icons from the manual's icon pack.</p>
+Built on the COMELEC QGIS Manual (EBAD GIS Core Group). Voting-center icons from the manual's icon pack.<br>
+Legislative districts from Wikipedia's articles on the legislative districts of the Philippines, read 10 December
+2026 (CC BY-SA 4.0); the articles are listed in <code>data/legislative_districts_sources.csv</code> in the add-on's
+folder. It is not an official list: check your district.</p>
 <p>Copyright &copy; 2026 PES Michael Camangeg. This add-on is free software under the GNU General Public License,
 version 3 or later, with two additional terms: every copy must keep the credit "by PES Michael Camangeg", and a
 changed copy must be marked as modified, with who changed it. It comes with no warranty. The LICENSE file in the

@@ -13,6 +13,12 @@ Files copied or adapted from other projects keep their own copyright notices. to
 the LINZ Redistricting Plugin (Copyright 2018, LINZ; GPL version 2 or any later version), used here under
 version 3.
 
+data/legislative_districts.csv is drawn from Wikipedia's articles on the legislative districts of the Philippines,
+read on 10 December 2026; data/legislative_districts_sources.csv lists each article, with its address. Wikipedia's
+text is shared under the Creative Commons Attribution-ShareAlike 4.0 license
+(https://creativecommons.org/licenses/by-sa/4.0/), and so is this table: you may share and adapt it if you keep this
+notice and share your changes to it under the same license.
+
 ------------------------------------------------------------------------------------------------------------
 
 ADDITIONAL TERMS (section 7 of the GNU General Public License, version 3)

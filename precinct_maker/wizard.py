@@ -33,7 +33,7 @@ from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, 
                                  QRadioButton, QScrollArea, QSizePolicy, QStackedWidget, QTableWidget,
                                  QTableWidgetItem, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
-from . import batch, inputs, kit
+from . import batch, districts, inputs, kit
 from .compat import as_written, exec_dialog, log_text, plain_box
 from .dialogs import STATE_COLORS, Banner, FindingsTable
 from .pop_check import LEVEL_WORDS
@@ -47,6 +47,7 @@ LEVELS = ("fix", "check", "note")
 RESULT_WORDS = {"fix": "FIX FIRST", "check": "CAN BE USED", "good": "GOOD TO USE"}
 STALE = "A file changed after the check, so I checked again."
 NOTHING_MADE = "Nothing has been made yet. Your files were not changed."
+DISTRICT_HINT = "Printed on the town's maps. You can change it later in 1 Setup."
 LOG_WORDS = "The details are in the QGIS log (View > Panels > Log Messages, tab COMELEC Cagayan QGIS)."
 INTRO = ("I will make your town's map file and draw TEMPORARY precinct territories. You change them later in 2 Draw. "
          "Fixed rules do this: no AI, no internet, and nothing leaves this computer. Your files are only read, never "
@@ -320,6 +321,7 @@ class StartTownWizard(QDialog):
         self._all_seen = 0
         self._all_t0 = 0.0
         self._shown_once = False
+        self._auto_dist = ""       # the District box's text when this window put it there (Question 14)
         self.setWindowTitle("Start a town")
         self.setModal(False)
         self.setSizeGripEnabled(True)
@@ -627,7 +629,8 @@ class StartTownWizard(QDialog):
         self.district_edit.setAccessibleName("District")
         self.district_edit.setPlaceholderText("For example: 1st District (you can leave it empty)")
         ml.addWidget(self.district_edit, 0, 1)
-        ml.addWidget(label("Printed on the town's maps. You can change it later in 1 Setup."), 1, 1)
+        self.district_hint = label(DISTRICT_HINT)
+        ml.addWidget(self.district_hint, 1, 1)
         ml.setColumnStretch(1, 1)
         self.more_box.setVisible(False)
         v.addWidget(self.more_box)
@@ -707,7 +710,27 @@ class StartTownWizard(QDialog):
     def _town_changed(self):
         self._forget_check()
         self._show_town()
+        self._auto_district()
         self._sync()
+
+    def _auto_district(self):
+        """Question 14: the town's legislative district from Wikipedia's list, put in the District box unless the EO
+        typed one there (a typed district is never replaced)."""
+        t = self.town if self.scan is not None else None
+        now = self.district_edit.text().strip()
+        if now and now != self._auto_dist:
+            return
+        dist = districts.town_district(t.code) if t is not None else ""
+        self._auto_dist = dist
+        self.district_edit.setText(dist)
+        if t is not None and districts.is_split(t.code):
+            self.district_hint.setText(f"{t.name} is in {districts.split_count(t.code)} legislative districts: each "
+                                       "barangay gets its own, from Wikipedia's list. Type a district here only to "
+                                       "print it for the whole town.")
+        elif dist:
+            self.district_hint.setText(f"From Wikipedia's list of legislative districts: check it. {DISTRICT_HINT}")
+        else:
+            self.district_hint.setText(DISTRICT_HINT)
 
     def _mode_changed(self):
         self._forget_check()

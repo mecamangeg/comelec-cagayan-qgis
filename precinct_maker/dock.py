@@ -2274,6 +2274,12 @@ class PrecinctMakerDock(QgsDockWidget):
         self.start_auto.setChecked(_true(QgsSettings().value(START_AUTO, True)))
         self.start_auto.toggled.connect(lambda on: QgsSettings().setValue(START_AUTO, bool(on)))
         stv.addWidget(self.start_auto)
+        self.area_map_btn = _button("Province or district map...", self.area_map_clicked,
+                                    "A map of the province, a legislative district or the region: towns shaded by "
+                                    "voters, with precincts and voters, one page per town. One PDF; nothing else is "
+                                    "changed.")
+        self.area_map_btn.setAccessibleName("Province or district map")
+        stv.addWidget(self.area_map_btn)
         v.addWidget(st)
 
         # today's boxes, folded (W1): for the PES office and for unusual files
@@ -2422,6 +2428,23 @@ class PrecinctMakerDock(QgsDockWidget):
             self.start_wizard = StartTownWizard(self, open_map=self.open_started_map)
             self.start_wizard.show()
             return self.start_wizard
+        except Exception:  # noqa: BLE001 - plain words for the EO, the details in the log
+            unexpected(self)
+            return None
+
+    def area_map_clicked(self):
+        """1 Setup, Province or district map... (beta10, Q13): its window, beside the panel (not modal). Shown again
+        if already open."""
+        try:
+            from .area_dialog import AreaMapDialog
+            old = getattr(self, "area_window", None)
+            if old is not None and not sip.isdeleted(old) and old.isVisible():
+                old.raise_()
+                old.activateWindow()
+                return old
+            self.area_window = AreaMapDialog(self)
+            self.area_window.show()
+            return self.area_window
         except Exception:  # noqa: BLE001 - plain words for the EO, the details in the log
             unexpected(self)
             return None
@@ -5420,14 +5443,18 @@ class PrecinctMakerDock(QgsDockWidget):
         f = QFormLayout(g)
         f.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.atlas_map = QComboBox()
-        self.atlas_map.addItem(atlas.MAP_TITLE)
+        self.atlas_map.addItem(atlas.MAP_TITLE, "precinct")
+        self.atlas_map.addItem(f"{atlas.MAPS['ch7']} (as in the manual)", "ch7")
         self.atlas_map.setAccessibleName("Map for the atlas")
-        self.atlas_map.setToolTip("The map printed on every page. The Chapter 7 barangay map comes as a second choice "
-                                  "in a later version")
+        self.atlas_map.setToolTip("The map printed on every page: the Barangay precinct map (the precincts with their "
+                                  "numbers and table), or the GIS manual's Chapter 7 barangay map (the barangay, its "
+                                  "roads and voting centers, no precincts; every barangay gets a page)")
+        self.atlas_map.currentIndexChanged.connect(self._atlas_map_chosen)
         f.addRow("Map", self.atlas_map)
         self.atlas_where = QComboBox()
         self.atlas_where.setAccessibleName("Barangays in the atlas")
-        self.atlas_where.setToolTip("All barangays, one, or several. Barangays with no precincts drawn yet get no page")
+        self.atlas_where.setToolTip("All barangays, one, or several. On the precinct map, barangays with no precincts "
+                                    "drawn yet get no page")
         self.atlas_where.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.atlas_where.setMinimumContentsLength(12)
         self.atlas_where.activated.connect(self._atlas_where_chosen)
@@ -5464,15 +5491,27 @@ class PrecinctMakerDock(QgsDockWidget):
         self.atlas_status.setAccessibleName("Atlas status")
         f.addRow(self.atlas_status)
         self.atlas_plan, self.atlas_check_window, self._atlas_checked = None, None, None
-        for sig in (self.atlas_paper.currentIndexChanged, self.atlas_where.currentIndexChanged, self.with_base.toggled):
+        for sig in (self.atlas_paper.currentIndexChanged, self.atlas_where.currentIndexChanged, self.with_base.toggled,
+                    self.atlas_map.currentIndexChanged):
             sig.connect(self._atlas_stale_check)
         return g
+
+    def _atlas_map_chosen(self, _index=None):
+        """The map changed: the paper recommended for it is marked and chosen (A3 for the precinct map, A2 for the
+        Chapter 7 map, as in the manual), and the Where list counts its pages."""
+        want = atlas.PAPER_FOR[self.atlas_map.currentData() or "precinct"]
+        for i in range(self.atlas_paper.count()):
+            paper = self.atlas_paper.itemData(i)
+            self.atlas_paper.setItemText(i, f"{paper} (recommended)" if paper == want else paper)
+        self.atlas_paper.setCurrentIndex(self.atlas_paper.findData(want))
+        self._fill_atlas_scope()
 
     def _fill_atlas_scope(self):
         """The Where list (called from refresh): All barangays (n), each barangay with its precinct count in POP order,
         the several chosen, and Choose several barangays... The selection stays where the EO left it."""
         rows = atlas.barangays(self.ws) if self.ws else []
-        n = sum(1 for r in rows if r["precincts"])
+        ch7 = (self.atlas_map.currentData() or "precinct") == "ch7"
+        n = len(rows) if ch7 else sum(1 for r in rows if r["precincts"])
         keys = {r["key"] for r in rows}
         self.atlas_some = [k for k in self.atlas_some if k in keys]
         items = [(f"All barangays ({n})", "all:")]
@@ -5520,7 +5559,8 @@ class PrecinctMakerDock(QgsDockWidget):
 
     def atlas_settings(self):
         s = self.map_settings()
-        s["paper"] = self.atlas_paper.currentData() or "A3"
+        s["atlas_map"] = self.atlas_map.currentData() or "precinct"
+        s["paper"] = self.atlas_paper.currentData() or atlas.PAPER_FOR[s["atlas_map"]]
         return s
 
     # ---- Check first (feature b, phase 2)
@@ -5534,7 +5574,8 @@ class PrecinctMakerDock(QgsDockWidget):
         edits = tuple((lyr.featureCount(), lyr.undoStack().index() if lyr.undoStack() else 0, lyr.isModified())
                       for lyr in ws.layers.values() if lyr is not None)
         s = self.atlas_settings()
-        return repr((ws.gpkg, self._atlas_scope(), s.get("paper"), s.get("basemap"), s.get("logo_path"), times, edits))
+        return repr((ws.gpkg, self._atlas_scope(), s.get("atlas_map"), s.get("paper"), s.get("basemap"),
+                     s.get("logo_path"), times, edits))
 
     def _atlas_mark(self, text):
         """The status line after a check or a make; it stays until the map, the scope or the settings change."""
@@ -5622,7 +5663,7 @@ class PrecinctMakerDock(QgsDockWidget):
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.canceled.connect(fb.cancel)
-        head = f"{self.ws.citymun} - {atlas.MAP_TITLE}, {s['paper']}."
+        head = f"{self.ws.citymun} - {atlas.MAPS[plan.map]}, {s['paper']}."
         dlg.setLabelText(as_written(f"{head}\nGetting the pages ready..."))
         dlg.show()
         QApplication.processEvents()

@@ -27,8 +27,8 @@ import shutil
 import time
 from dataclasses import dataclass, field
 
-from qgis.core import (QgsFeedback, QgsLayoutExporter, QgsLayoutItemAttributeTable, QgsNetworkAccessManager,
-                       QgsProject)
+from qgis.core import (QgsFeatureRequest, QgsFeedback, QgsLayoutExporter, QgsLayoutItemAttributeTable,
+                       QgsNetworkAccessManager, QgsProject)
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 
@@ -38,6 +38,10 @@ from .workspace import safe_name
 
 KINDS = ("all", "one", "some")
 MAP_TITLE = "Barangay precinct map"
+# The map of the atlas (settings key atlas_map; 1.3.0, phase 4): the precinct map, or the manual's Chapter 7 barangay
+# map (barangay, roads and voting centers; no precincts, so every barangay gets a page and no precinct rule applies).
+MAPS = {"precinct": MAP_TITLE, "ch7": "Chapter 7 barangay map"}
+PAPER_FOR = {"precinct": "A3", "ch7": "A2"}   # the recommended paper of each map
 DPI = 150                                   # ATL-O3
 PAGE_RE = re.compile(rb"/Type\s*/Page(?![s\w])")
 ALL = "(all pages)"
@@ -120,6 +124,11 @@ class AtlasPlan:
     checked_at: float = 0.0
 
     @property
+    def map(self):
+        """'precinct' or 'ch7' (the settings' atlas_map)."""
+        return map_of(self.settings)
+
+    @property
     def total_pages(self):
         return sum(self.pages_by_key.values()) or len(self.pages)
 
@@ -169,7 +178,7 @@ class AtlasPlan:
 
     @property
     def paper(self):
-        return self.settings.get("paper", "A3")
+        return self.settings.get("paper", PAPER_FOR[self.map])
 
     @property
     def ready(self):
@@ -177,7 +186,7 @@ class AtlasPlan:
 
     def describe(self):
         """'Abulug - Barangay precinct map, A3', the first line of the progress window."""
-        return f"{self.town} - {MAP_TITLE}, {self.paper}"
+        return f"{self.town} - {MAPS[self.map]}, {self.paper}"
 
 
 @dataclass
@@ -215,12 +224,21 @@ def barangays(ws):
     return out
 
 
+def map_of(settings):
+    """The atlas's map: 'precinct' (the default) or 'ch7'."""
+    m = (settings or {}).get("atlas_map") or "precinct"
+    return m if m in MAPS else "precinct"
+
+
 def scope_settings(settings, kind, keys):
-    """The layout settings for one atlas run (ATL-SC-1): every barangay with precincts, one, or a list."""
+    """The layout settings for one atlas run (ATL-SC-1): every barangay with precincts (the Chapter 7 map: every
+    barangay), one, or a list."""
     if kind not in KINDS:
         raise ValueError(f"atlas kind {kind!r}")
     s = dict(settings)
-    s.update(transient=True, only_with_precincts=True, only_brgy="")
+    s.update(transient=True, only_with_precincts=map_of(s) == "precinct", only_brgy="")
+    if map_of(s) == "ch7":
+        s["brgymap_paper"] = s.get("paper") or PAPER_FOR["ch7"]
     s.pop("exclude_brgys", None)
     s.pop("draft_keys", None)
     s["only_brgys"] = None if kind == "all" else [str(k) for k in (keys or [])]
@@ -228,17 +246,20 @@ def scope_settings(settings, kind, keys):
 
 
 def _pages(layout):
-    """[(key, name)] of the atlas pages in print order: the atlas's own count (updateFeatures), never a second one."""
+    """[(key, name)] of the atlas pages in print order: the atlas's own count and order (updateFeatures), never a
+    second one. The pages are read by name, with the page name set to the feature id for the moment, not by seeking
+    each page: a seek refreshes every item of the layout (about 40 ms a page; 1.6 s of Tuguegarao City's 49)."""
     atlas = layout.atlas()
-    n = atlas.updateFeatures()
-    out = []
-    for i in range(n):
-        atlas.seekTo(i)
-        f = layout.reportContext().feature()
-        out.append((precincts.brgy_key(f), precincts._txt(f["BRGY"])))
-    if n:
-        atlas.seekTo(0)
-    return out
+    page_name = atlas.pageNameExpression()
+    atlas.setPageNameExpression("@id")
+    try:
+        n = atlas.updateFeatures()
+        fids = [int(atlas.nameForPage(i)) for i in range(n)]
+    finally:
+        atlas.setPageNameExpression(page_name)
+        atlas.updateFeatures()
+    by_id = {f.id(): f for f in atlas.coverageLayer().getFeatures(QgsFeatureRequest().setFilterFids(fids))}
+    return [(precincts.brgy_key(by_id[i]), precincts._txt(by_id[i]["BRGY"])) for i in fids]
 
 
 def _n(n, one, many=None):
@@ -261,8 +282,10 @@ def plan_atlas(ws, settings, kind="all", keys=None, project=None, probe=None, ch
     else:
         by_key = {r["key"]: r for r in rows}
         wanted = [by_key[str(k)] for k in plan.keys if str(k) in by_key]
-    plan.left_out = [r["name"] for r in wanted if r["precincts"] == 0]
     plan.checked_at = time.time()
+    if plan.map == "ch7":
+        return _plan_ch7(ws, plan, wanted, project, probe, checks)
+    plan.left_out = [r["name"] for r in wanted if r["precincts"] == 0]
     if checks and kind != "all":       # ATL-F5: a barangay chosen on its own (or among several) without precincts
         outline = _outlines(ws)
         plan.findings += [AtlasFinding("ATL-F5", "No precincts drawn yet, so it has no page.",
@@ -287,6 +310,59 @@ def plan_atlas(ws, settings, kind="all", keys=None, project=None, probe=None, ch
     if checks:
         _check(ws, plan, project, probe or probe_basemap)
     return plan
+
+
+def _plan_ch7(ws, plan, wanted, project, probe, checks):
+    """The Chapter 7 map: a page for every barangay in scope, drawn or not; no precinct rule, so no FIX FIRST row and
+    no DRAFT. Its rows: the basemap and the unsaved edits or missing logo (ATL-C5, C6), the unnamed roads (ATL-N1)."""
+    if plan.kind != "all" and not wanted:
+        plan.blocked_text = "Nothing to make yet: choose the barangays to print under Where."
+        return plan
+    plan.layout = layouts.brgymap_layout(ws, plan.settings, project)
+    plan.pages = _pages(plan.layout)
+    if not plan.pages:
+        plan.blocked_text = "Nothing to make yet: the map has no barangays."
+        plan.layout = None
+        return plan
+    plan.pages_by_key = {k: 1 for k, _n_ in plan.pages}
+    if checks:
+        outline = _outlines(ws)
+        names = dict(plan.pages)
+
+        def add(rule, key, prc, text, fix, geom=None):
+            plan.findings.append(AtlasFinding(rule, text, fix, {"brgy_key": key or "", "brgy": names.get(key, ALL)
+                                                                if key else ALL, "precinct": prc or ""},
+                                              geom if geom is not None else outline.get(key)))
+        _whole_atlas(ws, plan, project, probe or probe_basemap, add)
+        unnamed = _unnamed_roads(ws, [outline[k] for k in names if k in outline])
+        if unnamed:
+            add("ATL-N1", None, "", f"{_n(unnamed, 'road has', 'roads have')} no name, so "
+                f"{'it prints' if unnamed == 1 else 'they print'} without a label.",
+                "Nothing to do. To name a road, type its NAME in the roads layer (step 2).")
+        rank = {"fix": 0, "check": 1, "note": 2}
+        plan.findings.sort(key=lambda f: (rank[f.level], f.rule))
+    return plan
+
+
+def _unnamed_roads(ws, outlines):
+    """ATL-N1 (the Chapter 7 map): the roads without a NAME that cross the printed barangays, each counted once."""
+    roads = getattr(ws, "roads", None)
+    if roads is None or not outlines or roads.fields().indexOf("NAME") < 0:
+        return 0
+    from qgis.core import QgsGeometry
+    area = QgsGeometry.unaryUnion(outlines)
+    if area is None or area.isEmpty():
+        return 0
+    box = area.boundingBox()
+    eng = QgsGeometry.createGeometryEngine(area.constGet())
+    eng.prepareGeometry()
+    n = 0
+    req = QgsFeatureRequest().setFilterExpression("coalesce(trim(\"NAME\"), '') = ''").setFilterRect(box)
+    for f in roads.getFeatures(req):
+        g = f.geometry()
+        if g is not None and not g.isEmpty() and eng.intersects(g.constGet()):
+            n += 1
+    return n
 
 
 def _outlines(ws):
@@ -376,8 +452,23 @@ def _check(ws, plan, project, probe):
             if vals.get("CP_NO") and not precincts._txt(f["CP_NO"]):
                 add("ATL-C2", k, no, f"Clustered number is empty; the POP gives {vals['CP_NO']}.",
                     "Press Import POP again (step 3).", f.geometry())
-    _measure_pages(ws, plan, feats, add)
-    # the whole atlas (ATL-C5, C6)
+    _measure_pages(ws, plan, feats, add, project)
+    _whole_atlas(ws, plan, project, probe, add)
+    if plan.kind == "all" and plan.left_out:
+        one = len(plan.left_out) == 1
+        add("ATL-C6", None, "", f"{_n(len(plan.left_out), 'barangay has', 'barangays have')} no precincts drawn yet "
+            f"and {'gets' if one else 'get'} no page: {', '.join(plan.left_out)}.",
+            f"Draw {'its' if one else 'their'} precincts in step 2 when you are ready.")
+    rank = {"fix": 0, "check": 1, "note": 2}
+    rows.sort(key=lambda f: (rank[f.level], order.get(f.where["brgy_key"], -1), f.where["precinct"], f.rule))
+    plan.town_fix = any(f.rule == "ATL-F4" for f in rows)
+    plan.fix_keys = {f.where["brgy_key"] for f in rows if f.level == "fix" and f.where["brgy_key"] in in_scope}
+
+
+def _whole_atlas(ws, plan, project, probe, add):
+    """The rows of the whole atlas, for both maps: no internet for the basemap (ATL-C5), unsaved edits and a missing
+    logo (ATL-C6)."""
+    s = plan.settings
     if s.get("basemap", True) and layouts._basemap(project) is not None:
         try:
             plan.basemap_ok = probe(project, ws)
@@ -393,32 +484,28 @@ def _check(ws, plan, project, probe):
     if logo and not os.path.exists(logo):
         add("ATL-C6", None, "", f"The logo file is missing ({os.path.basename(logo)}), so the pages print without it.",
             "Choose the logo again under Names on the map, or clear the box.")
-    if plan.kind == "all" and plan.left_out:
-        one = len(plan.left_out) == 1
-        add("ATL-C6", None, "", f"{_n(len(plan.left_out), 'barangay has', 'barangays have')} no precincts drawn yet "
-            f"and {'gets' if one else 'get'} no page: {', '.join(plan.left_out)}.",
-            f"Draw {'its' if one else 'their'} precincts in step 2 when you are ready.")
-    rank = {"fix": 0, "check": 1, "note": 2}
-    rows.sort(key=lambda f: (rank[f.level], order.get(f.where["brgy_key"], -1), f.where["precinct"], f.rule))
-    plan.town_fix = any(f.rule == "ATL-F4" for f in rows)
-    plan.fix_keys = {f.where["brgy_key"] for f in rows if f.level == "fix" and f.where["brgy_key"] in in_scope}
 
 
-def _measure_pages(ws, plan, feats, add):
+def _measure_pages(ws, plan, feats, add, project=None):
     """ATL-C3 and ATL-C4 without rendering: each page is sought, its precinct table refreshed and its frames counted,
-    and the voting centers of its precincts are looked for inside the main map's extent."""
+    and the voting centers of its precincts are looked for inside the main map's extent. The pages are sought on a
+    copy of the layout with only the main map and the tables (layouts.barangay_layout measure=True): a seek refreshes
+    every item, and the labels, legend and location map cost half of it. Should the copy's pages ever differ from the
+    plan's, the plan's own layout is measured."""
     from . import voting_centers as VC
-    lay = plan.layout
+    lay = layouts.barangay_layout(ws, plan.settings, project, measure=True)
+    if _pages(lay) != plan.pages:
+        lay = plan.layout
     atlas = lay.atlas()
-    table = next((mf for mf in lay.multiFrames() if isinstance(mf, QgsLayoutItemAttributeTable)), None)
+    # The table beside the map and the one under it (question 16): a page shows one of them, the other is empty.
+    tables = [mf for mf in lay.multiFrames() if isinstance(mf, QgsLayoutItemAttributeTable)]
     main = lay.itemById("main_map")
     cat = VC.Catalog(ws)
     for i, (k, name) in enumerate(plan.pages):
         atlas.seekTo(i)
         frames = 1
-        if table is not None:
-            table.refresh()
-            frames = max(1, table.frameCount())
+        for table in tables:            # seekTo refreshes them (a second refresh gave the same counts, 49 pages)
+            frames = max(frames, table.frameCount())
         plan.pages_by_key[k] = frames
         if frames > 1:
             add("ATL-C3", k, "", f"{_n(len(feats.get(k, [])), 'precinct')} do not fit on one page: this barangay "
@@ -481,17 +568,25 @@ def list_csv(plan):
 
 # --------------------------------------------------------------------------------------------- the file
 
+def _words(plan):
+    """(the atlas word, the one-page word) of the file names: Precinct_Atlas / Precinct_Map, or for the Chapter 7 map
+    Barangay_Maps / Barangay_Map."""
+    return ("Barangay_Maps", "Barangay_Map") if plan.map == "ch7" else ("Precinct_Atlas", "Precinct_Map")
+
+
 def file_name(plan, day=None, draft=False):
     """ATL-O1: <Town>_Precinct_Atlas_<date>.pdf (all), <Town>_Precinct_Map_<Barangay>_<date>.pdf (one barangay),
-    <Town>_Precinct_Atlas_<n>_barangays_<date>.pdf (several); _DRAFT before .pdf when a page is marked DRAFT."""
+    <Town>_Precinct_Atlas_<n>_barangays_<date>.pdf (several); _DRAFT before .pdf when a page is marked DRAFT. The
+    Chapter 7 map: Barangay_Maps and Barangay_Map in their place."""
     day = (day or datetime.date.today()).isoformat()
     town = safe_name(plan.town)
+    many, one = _words(plan)
     if plan.kind == "all":
-        stem = f"{town}_Precinct_Atlas_{day}"
+        stem = f"{town}_{many}_{day}"
     elif len(plan.pages) == 1:
-        stem = f"{town}_Precinct_Map_{safe_name(plan.pages[0][1])}_{day}"
+        stem = f"{town}_{one}_{safe_name(plan.pages[0][1])}_{day}"
     else:
-        stem = f"{town}_Precinct_Atlas_{len(plan.pages)}_barangays_{day}"
+        stem = f"{town}_{many}_{len(plan.pages)}_barangays_{day}"
     return stem + ("_DRAFT" if draft else "") + ".pdf"
 
 
@@ -604,7 +699,7 @@ def make_atlas(ws, settings, kind="all", keys=None, mode="clean", out_folder=Non
         draft_names = [n for _k, n in bad]
         plan.settings = dict(plan.settings, draft_keys=[layouts.ALL_PAGES] if plan.town_fix else [k for k, _n_ in bad])
     if bad and mode != "clean":           # the same plan, printed without those pages or with the DRAFT band
-        plan.layout = layouts.barangay_layout(ws, plan.settings, project)
+        plan.layout = layouts.barangay_layout(ws, plan.settings, project)   # (the Chapter 7 map has no FIX FIRST)
         plan.pages = _pages(plan.layout)
     folder = out_folder or os.path.join(ws.folder, "maps", "atlas")
     _writable_folder(folder)
@@ -644,8 +739,9 @@ def _export_failed(result, err, folder):
 
 
 def _each(plan, folder, day, feedback, on_page):
-    """'Also one PDF for each barangay': <folder>/<date>_by_barangay/<Town>_Precinct_Map_<Barangay>_<date>.pdf, built
-    in a hidden folder and moved in only when all are made (a file open in a viewer gets ' (2)')."""
+    """'Also one PDF for each barangay': <folder>/<date>_by_barangay/<Town>_Precinct_Map_<Barangay>_<date>.pdf (the
+    Chapter 7 map: _Barangay_Map_), built in a hidden folder and moved in only when all are made (a file open in a
+    viewer gets ' (2)')."""
     day_s = (day or datetime.date.today()).isoformat()
     final = os.path.join(folder, f"{day_s}_by_barangay")
     tmp = os.path.join(folder, f".{day_s}_by_barangay.part-{os.getpid()}")
@@ -653,7 +749,7 @@ def _each(plan, folder, day, feedback, on_page):
     os.makedirs(tmp)
     town = safe_name(plan.town)
     ok = plan.layout.atlas().setFilenameExpression(   # as workspace.safe_name: runs of other characters become one _
-        f"'{town}_Precinct_Map_' || regexp_replace(regexp_replace(\"BRGY\", '[^A-Za-z0-9]+', '_'), '^_+|_+$', '') "
+        f"'{town}_{_words(plan)[1]}_' || regexp_replace(regexp_replace(\"BRGY\", '[^A-Za-z0-9]+', '_'), '^_+|_+$', '') "
         f"|| '_{day_s}' || CASE WHEN {layouts.draft_expression()} THEN '_DRAFT' ELSE '' END")
     if isinstance(ok, tuple):
         ok = ok[0]

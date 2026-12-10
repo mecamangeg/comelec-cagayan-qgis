@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>What's new in COMELEC Cagayan QGIS 1.3.0-beta9</title>
+<title>What's new in COMELEC Cagayan QGIS 1.3.0-beta10</title>
 <style>
 body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1b1b1b; }
 h1 { color: #0b3d91; font-size: 15pt; margin-bottom: 2px; }
@@ -13,7 +13,38 @@ th { background-color: #eef2f8; }
 </style>
 </head>
 <body>
-<h1>What's new in 1.3.0-beta9</h1>
+<h1>What's new in 1.3.0-beta10</h1>
+<h2>New in 1.3.0-beta10: precinct tables that fit the page</h2>
+<ul>
+<li>In the barangay atlas, a barangay with 10 precincts or more prints its precinct table <b>under the map</b>,
+as wide as the map, and the map is made shorter to make room. Each voting center stays on one line, and a page
+holds up to 24 precincts. In Tuguegarao City, 8 barangays used to run on to 2 or 3 pages (60 pages for 49
+barangays); now each barangay is one page.</li>
+<li>On <b>A4</b> and <b>A2</b> paper the page is the A3 page made smaller or larger, table included, so it holds the
+same precincts. Before, many barangays ran on to a second page on A4.</li>
+<li><b>Check first</b> is faster: it counts each page's tables without drawing the whole page.</li>
+</ul>
+<h2>New in 1.3.0-beta10: the province or district map</h2>
+<ul>
+<li>In <b>1 Setup</b>, <b>Province or district map...</b> makes one PDF for the province, one legislative district
+or the region. The first page shows the towns shaded by registered voters, each with its precincts and voters, and a
+table with a <b>Drawn</b> column. Then each town has a page of its barangays. A2 is recommended. A town without a POP
+makes the map a DRAFT. The help explains it under Step 5.</li>
+</ul>
+<h2>New in 1.3.0-beta10: the manual's Chapter 7 map in the atlas</h2>
+<ul>
+<li>In step 5's <b>Barangay atlas</b>, <b>Map</b> now offers the <b>Chapter 7 barangay map</b> of the GIS manual
+besides the precinct map: the barangay, its roads and voting centers, a coordinate grid and the location map, A2 as
+in the manual. Every barangay gets a page, even before its precincts are drawn, and it is never marked DRAFT.</li>
+</ul>
+<h2>New in 1.3.0-beta10: your legislative district, filled in</h2>
+<ul>
+<li>A new town gets its <b>legislative district</b> from Wikipedia's list of the legislative districts of the
+Philippines (1,642 cities and municipalities): in <b>Start a town</b> (under <b>More choices</b>, where you can
+check it or type another), in <b>Start all</b>, and in <b>Choose the files myself</b> when the District box is
+empty. A city in several districts (Manila, Quezon City, Davao City and 10 more) gets each barangay's own. A
+district you type always wins. The 29 Cagayan towns' districts are the ones their kits already print.</li>
+</ul>
 <h2>New in 1.3.0-beta9: update the map from the POP</h2>
 <ul>
 <li><b>Import POP</b> now shows <b>What will change on the map</b> before anything is written: voters, spin-offs,

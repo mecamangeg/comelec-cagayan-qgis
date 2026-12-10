@@ -949,7 +949,9 @@ def atlas_scope_text(plan):
     """'all 49 barangays', 'Centro 10 (Pob.)', '3 barangays': the last part of the check window's first line."""
     n = len(plan.pages)
     if plan.kind == "all":
-        return f"all {n} barangays" if n != 1 else "all barangays: 1 has precincts"
+        if n == 1:
+            return "all barangays: 1 has precincts" if plan.map == "precinct" else "1 barangay"
+        return f"all {n} barangays"
     if n == 1:
         return plan.pages[0][1]
     return f"{n} barangays" if n else f"{len(plan.keys)} barangay{'s' if len(plan.keys) != 1 else ''} chosen"
@@ -997,7 +999,7 @@ class AtlasCheckDialog(CheckWindow):
         self.plan = plan
         if plan.settings.get("basemap", True):
             self._base_left_out = False
-        self.header.setText(as_written(f"{plan.town}  |  {atlas_mod.MAP_TITLE}  |  {plan.paper}  |  "
+        self.header.setText(as_written(f"{plan.town}  |  {atlas_mod.MAPS[plan.map]}  |  {plan.paper}  |  "
                                        f"{atlas_scope_text(plan)}"))
         self._show()
 

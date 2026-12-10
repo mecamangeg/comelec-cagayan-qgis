@@ -794,7 +794,7 @@ def pop_stamp(gpkg):
     except sqlite3.Error:
         return None
     try:
-        h = hashlib.sha1()
+        h = hashlib.sha1(usedforsecurity=False)
         for table in (pop_table.TABLE, workspace.META_TABLE):
             if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone():
                 for row in con.execute(f'select * from "{table}"'):

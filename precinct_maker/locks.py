@@ -198,7 +198,7 @@ class _Edit:
 # ------------------------------------------------------------------------------------------ reading
 def signature(f):
     """One precinct's data and shape, hashed as snapshots.signature hashes a barangay (a lock does not count)."""
-    return hashlib.sha1(json.dumps(S._row(f), sort_keys=True, default=str).encode()).hexdigest()
+    return hashlib.sha1(json.dumps(S._row(f), sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
 
 
 def _locked(rows):
@@ -405,7 +405,8 @@ def _conflicts(ws, sid, final):
         if lk["BRGY_KEY"] != key and no not in now and no not in saved:
             continue
         if no in held and held[no].get("locked_at") == lk["LOCKED_AT"] and len(now.get(no, [])) == 1 and \
-                held[no].get("after") and hashlib.sha1(now[no][0].encode()).hexdigest() == held[no]["after"]:
+                held[no].get("after") and \
+                hashlib.sha1(now[no][0].encode(), usedforsecurity=False).hexdigest() == held[no]["after"]:
             continue   # as that update left it (Import POP, 8 December): its Undo puts it and its lock back
         if sorted(saved.get(no, [])) != sorted(now.get(no, [])):
             hit.append(no)

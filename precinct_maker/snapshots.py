@@ -123,7 +123,7 @@ def signature(ws, key, vc_fids=()):
     for fid in sorted(vc_fids):
         rows.append(f"voting center {fid}: {_point_wkt(ws, fid)}")
     rows += B.signature_rows(ws, key)   # street blocks: none for a barangay without them (signature as before)
-    return hashlib.sha1("\n".join(rows).encode()).hexdigest()
+    return hashlib.sha1("\n".join(rows).encode(), usedforsecurity=False).hexdigest()
 
 
 def _order(ws):

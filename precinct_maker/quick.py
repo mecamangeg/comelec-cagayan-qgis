@@ -1206,7 +1206,8 @@ def basis(ws, numbers=(), vc_fids=()):
         no = _txt(f["PRC_NO"]).upper()
         if no in found:
             found[no].append(locks.signature(f))
-    vcs = {str(int(fid)): hashlib.sha1(S._point_wkt(ws, fid).encode()).hexdigest() for fid in vc_fids}
+    vcs = {str(int(fid)): hashlib.sha1(S._point_wkt(ws, fid).encode(), usedforsecurity=False).hexdigest()
+           for fid in vc_fids}
     return json.dumps({"at": f"{datetime.datetime.now():%Y-%m-%d %H:%M}",
                        "precincts": {n: sorted(v) for n, v in found.items()}, "voting_centers": vcs})
 

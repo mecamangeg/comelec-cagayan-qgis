@@ -201,9 +201,9 @@ def _layer(ds, name, geom, fields):
     return lyr
 
 
-def _copy(src, dst, fields, geom_fn, keep=None, extra=None):
+def _copy(src, dst, fields, geom_fn, keep=None, more_fields=None):
     """Copy features from `src` to `dst`: fields {out: src field name, or callable(feature)}; geom_fn(g) -> the
-    geometry to write; keep(f, g) -> bool; extra(f, g) -> {field: value}. Returns how many were written."""
+    geometry to write; keep(f, g) -> bool; more_fields(f, g) -> {field: value}. Returns how many were written."""
     n = 0
     dst.StartTransaction()
     for f in src:
@@ -218,8 +218,8 @@ def _copy(src, dst, fields, geom_fn, keep=None, extra=None):
             v = how(f) if callable(how) else _val(f, how)
             if v is not None:
                 out.SetField(name, v)
-        if extra is not None:
-            for name, v in extra(f, g).items():
+        if more_fields is not None:
+            for name, v in more_fields(f, g).items():
                 if v is not None:
                     out.SetField(name, v)
         out.SetGeometry(g)

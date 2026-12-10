@@ -260,7 +260,7 @@ def _row_set(rows):
 
 def table_digest(pop):
     """One short hash of a stored POP table (pop_table.Pop): the provenance rows are trusted while it matches."""
-    return hashlib.sha1("\n".join(_row_set(pop.rows.values())).encode()).hexdigest()
+    return hashlib.sha1("\n".join(_row_set(pop.rows.values())).encode(), usedforsecurity=False).hexdigest()
 
 
 TRUSTED_MAX = 50   # digests kept in pop_digest: the import's, then one per merge since (Undo goes back through them)
@@ -340,7 +340,7 @@ def _digest(ws, rows, mapping, set_order, old, final, index):
     """What a plan was made from: the town's precincts (numbers, data, shapes), the stored POP, the final precincts,
     the barangays' order, the file's rows and the columns chosen. Equal digests give equal plans."""
     from . import snapshots as S
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     for part in (S.signature(ws, S.TOWN), "\n".join(_row_set(old.rows.values())), sorted(final),
                  sorted((fid, i["BRGY"], i["BRGY_CODE"], i["POP_ORDER"]) for fid, i in index.info.items()),
                  rows, sorted((k, v) for k, v in mapping.items() if v), bool(set_order)):

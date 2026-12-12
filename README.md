@@ -9,6 +9,16 @@ A QGIS add-on for COMELEC precinct mapping. It guides Election Officers and thei
 
 It works with QGIS 3.34 and later, QGIS 4 included.
 
+## Two modes (from 1.4.0)
+
+* **EO mode** is what every computer starts in. An Election Officer opens the kit the provincial office made for the town,
+  updates it from the POP, adjusts the precinct boundaries, checks them, prints the atlas and sends the map back.
+* **Full mode** has every tool: starting a town, drawing its precincts and making the kits. It needs a key file from the
+  provincial office: step 1 Setup, **Install a key file...**. A provincial office that does not have one yet can ask for it
+  under [Issues](../../issues).
+
+Version 1.3.0 had no modes: every computer had every tool.
+
 ## Install
 
 **From QGIS (recommended).** In QGIS, open **Plugins › Manage and Install Plugins › All**, search for

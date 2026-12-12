@@ -350,7 +350,7 @@ def _tell(text, warn=False):
             bar = iface.messageBar()
             (bar.pushWarning if warn else bar.pushInfo)("COMELEC Cagayan QGIS", bar_text(text))
     except Exception:  # noqa: BLE001 - the message helps; the work is done
-        pass
+        pass   # nosec B110
 
 
 def precincts_in_barangay(ws, brgy_feat):

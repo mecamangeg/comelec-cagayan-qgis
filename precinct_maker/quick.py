@@ -64,6 +64,7 @@ from . import precincts as P
 from . import snapshots as S
 from . import validate as V
 from . import voting_centers as VCS
+from .compat import log_warning
 
 _txt = F._txt
 
@@ -1156,7 +1157,7 @@ def run(ws, plan, comment_id=None, area=None, source="", new_comment=False):
             else:
                 S.drop(ws, sid)          # nothing changed: nothing to undo
         except Exception:  # noqa: BLE001 - keep the first error; the saved copy stays for Undo
-            pass
+            pass   # nosec B110
         raise
     S.finish(ws, sid)
     changes = DC.describe(ws, sid) if on_map else ""   # the barangay before (undo point) and now, in words (item 6)
@@ -1381,14 +1382,14 @@ def renumber_all(ws, plan=None, source="button"):
             else:
                 S.drop(ws, sid)                      # nothing changed: nothing to undo
         except Exception:  # noqa: BLE001 - keep the first error; the saved copy stays for Undo
-            pass
+            pass   # nosec B110
         raise
     S.finish(ws, sid)
     try:   # provenance only: the renumbered POP is still the file's, so step 3 keeps its name (review4 Low 7)
         pop_import.follow_merge(ws.gpkg, pop, still_to_draw=set(P.pop_undrawn(ws)))
         S.add_part(ws, sid, "pop_record", record0)
-    except Exception:  # noqa: BLE001 - never fails a renumbering
-        pass
+    except Exception as exc:  # noqa: BLE001 - never fails a renumbering
+        log_warning(f"The record of the POP's file could not follow the new numbers: {exc}")
     msg = (f"{changed} precincts renumbered and saved. The POP kept in the workspace follows the new numbers"
            if changed else "No precinct number changed. The POP kept in the workspace was saved")
     if dropped:
@@ -1412,7 +1413,7 @@ def renumbered_stop(names):
 
 
 def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, renumbered_ok=False,
-               partial_ok=False):
+               partial_ok=False, older_ok=False):
     """Import POP (pop_import.plan_import, then apply_plan) as one Undo step: the whole town (every precinct, the POP
     table and the barangays' order in the POP) is saved for Undo first, as Renumber does, and Undo puts all of it
     back. The POP wins everywhere (the owner's decision of 8 December): a final (locked) precinct takes the POP's values
@@ -1424,8 +1425,10 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
     - `plan`, the preview the EO saw, is not what the update would do now (IMPORT_CHANGED);
     - the POP looks renumbered and the EO did not confirm it (renumbered_ok; question 9: renumbered_stop);
     - the POP has no rows for barangays that have drawn precincts, and the EO did not confirm it (partial_ok; the
-      owner's decision of 8 December, afternoon: pop_import.partial_stop). The window asks both questions, each with
-      Cancel as its default, before anything is written;
+      owner's decision of 8 December, afternoon: pop_import.partial_stop);
+    - the POP is older than the one the map has, and the EO did not confirm it (older_ok, 1.4.0:
+      pop_import.older_stop). It is asked even when nothing else would change: the maps would print the older date.
+      The window asks each of these questions with Cancel as its default, before anything is written;
     - nothing would change ("undo_id" None, no Undo step).
     Its Undo puts back the information table's POP record from before it, with the POP table (pop_import.
     put_back_record): step 3 names the earlier file again, and numbers new against the POP before that stay new
@@ -1434,19 +1437,26 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
     precincts get their fids when saved) and must still be the same. After an import, the workspace's information table
     records the file (_record_file: pop_file, pop_sha256, pop_loaded_at, pop_digest; trusted while it lists the stored
     table's digest, pop_import.trusted; a merge adds its own). With nothing to update the stored POP is the file's, so
-    the table records it too when it does not already (after Undo of a later update, beta9 round 3). Returns the
-    report, with "undo_id"."""
+    the table records it too when it does not already (after Undo of a later update, beta9 round 3), and the stored
+    rows take the date it states. Returns the report, with "undo_id"."""
     from . import pop_import
     lyr = ws.precincts
     was_editing = lyr.isEditable()
     fresh = pop_import.plan_import(ws, path, mapping, set_order=set_order)   # refuses a bad file or another town's
     if plan is not None and plan.get("digest") != fresh["digest"]:
         raise pop_import.PopRefused(IMPORT_CHANGED)
+    if fresh["older"] and not older_ok:
+        raise pop_import.PopRefused(pop_import.older_stop(fresh["older"]))
     if fresh["nothing"]:
         rep = dict(fresh["report"])
         rep["undo_id"] = None
-        rep["recorded"] = _record_file(ws, path, only_if_new=True, new=fresh["pop_new"])   # the stored POP is this
-        return rep                                       # file's (after Undo of a later update): step 3 names it
+        rep["recorded"] = _record_file(ws, path, only_if_new=True, new=fresh["pop_new"],   # the stored POP is this
+                                       waiting=fresh.get("waiting"))
+        try:                                             # file's (after Undo of a later update): step 3 names it
+            pop_table.set_dates(ws.gpkg, fresh["records"])   # 1.4.0: each row's POP_DATE is this file's too
+        except Exception as exc:  # noqa: BLE001 - provenance only, as _record_file: the stored POP itself stays
+            log_warning(f"The stored POP's date could not be updated: {exc}")
+        return rep
     if fresh["renumbered"] and not renumbered_ok:
         raise pop_import.PopRefused(renumbered_stop(fresh["renumbered"]))
     if fresh["partial"] and not partial_ok:
@@ -1467,6 +1477,7 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
         fresh = again
     held = locks.as_locked(ws, fresh["resign"])   # the final precincts it changes; those as locked: the lock follows
     from . import workspace as W
+    rep_point = _restore_point_before_update(ws)
     record0 = pop_import.record_of(W.read_meta(ws.gpkg))   # the record its Undo puts back (review4 Low 7)
     sig0 = S.signature(ws, S.TOWN)
     pop0 = [dict(r) for r in pop_table.load(ws.gpkg).rows.values()]
@@ -1478,6 +1489,7 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
             if layer.isModified():
                 _save(layer, stop=not was_editing if layer is lyr else False)
         P.recompute_totals(ws, save=True)
+        rep["history"] = pop_import.apply_history(ws, fresh)   # 1.4.0: the POP's own history (EBAD's columns)
         if held:   # the locks follow; the update's Undo step keeps how it left each final precinct
             after = locks.follow(ws, held)
             S.add_part(ws, sid, "lock_signatures", {no: dict(h, after=after.get(no, "")) for no, h in held.items()})
@@ -1494,33 +1506,53 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
             else:
                 S.drop(ws, sid)
         except Exception:  # noqa: BLE001 - keep the first error; the saved copy stays for Undo
-            pass
+            pass   # nosec B110
         raise
     S.finish(ws, sid)
     S.add_part(ws, sid, "pop_record", record0)   # Undo: the earlier file is named again, its new numbers still new
     rep["undo_id"] = sid
+    rep["restore_point"] = rep_point
     rep["locks_followed"] = sorted(no for no, h in held.items() if h["follow"])
-    _record_file(ws, path, new=fresh["pop_new"])
+    _record_file(ws, path, new=fresh["pop_new"], waiting=fresh.get("waiting"))
     return rep
 
 
-def _record_file(ws, path, only_if_new=False, new=()):
+def _restore_point_before_update(ws):
+    """EO mode (1.4.0): "a restore point is saved, and then the map is updated": a copy of the map file before a POP
+    update (snapshots.take_restore_point). A copy that cannot be made never stops the update (its Undo step still holds
+    the town): the EO is told. Returns the copy's path, or None (full mode, or no copy)."""
+    from . import eo_mode
+    if eo_mode.is_full():
+        return None
+    try:
+        return S.take_restore_point(ws, "before the POP update")
+    except Exception as exc:  # noqa: BLE001 - the update goes on
+        eo_mode.notify(f"No restore point could be made before the POP update ({exc}). Undo can still take the update "
+                       "back. Check that the disk is not full.")
+        return None
+
+
+def _record_file(ws, path, only_if_new=False, new=(), waiting=None):
     """The information table records that the stored POP is this file's (pop_file, pop_sha256, pop_loaded_at,
     pop_digest), so step 3 names it, and which POP precincts to draw are new against the earlier POP (pop_new: the
     plan's "pop_new"; Needs your attention gives only those the amendment's hint). Provenance only: a workspace that
     cannot take it still has its POP.
     only_if_new (nothing to update): written only when the table does not already name this file for the stored POP,
     e.g. after Undo of a later update; the same file imported twice changes nothing, its date included. Returns True
-    when it wrote the record."""
+    when it wrote the record. waiting (1.4.0, mixed POP): the plan's barangays that wait for a corrected POP
+    (pop_waiting)."""
     from . import pop_import
     from . import workspace as W
     try:
         pop, sha = pop_table.load(ws.gpkg), pop_import.file_sha256(path)
         if only_if_new and pop_import.names_file(W.read_meta(ws.gpkg), pop, path):
             return False
+        from . import pop_check
         W.write_meta(ws.gpkg, pop_file=os.path.basename(path), pop_sha256=sha,
                      pop_loaded_at=datetime.datetime.now().isoformat(timespec="seconds"),
-                     pop_digest=pop_import.table_digest(pop), pop_new=" ".join(new or ()))
+                     pop_digest=pop_import.table_digest(pop), pop_new=" ".join(new or ()),
+                     pop_date=pop_check.pop_date(path)["date"] or "",   # 1.4.0: the date the maps print
+                     pop_waiting=pop_import.waiting_record(waiting))     # 1.4.0: the barangays that wait
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -1716,7 +1748,7 @@ def _move_point(ws, plan, comment_id=None, source="approved"):
             else:
                 S.drop(ws, sid)                            # nothing changed: nothing to undo
         except Exception:  # noqa: BLE001 - keep the first error; the saved copy stays for Undo
-            pass
+            pass   # nosec B110
         raise
     S.finish(ws, sid)
     new = sorted(_issues(ws, a["brgy"]) - before)

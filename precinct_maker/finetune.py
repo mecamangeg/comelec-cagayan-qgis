@@ -18,6 +18,9 @@ click and a prompt do exactly the same thing:
                                        voters join, it brings no land (the way out when Renumber waits for it)
   merge_plan(ws, [prc, ...])           what merge_precincts would do, changing nothing (for a preview)
   neighbours(ws, prc)                  precincts of the same barangay sharing a boundary, longest first
+  from_one(ws, new_no, src_no, share)  1.4.0, a new POP precinct's territory cut out of one precinct, sized by voters
+                                       (or the whole of it when that precinct has no POP voters: a renumbered one)
+  land_to_one(ws, gone_no, to_no)      1.4.0, a precinct the POP dropped gives all its land to one neighbour
 
 Edits go through the layer's edit buffer (one Undo step each; Save edits writes them), except merge_precincts,
 which also rewrites the stored POP and therefore saves at once.
@@ -336,6 +339,8 @@ def neighbours(ws, prc):
 
 
 def mark_checked(ws, prc, note=""):
+    """Write "Checked on the ground <date>" into the precinct's remarks (an edit like any other: it still has to be
+    saved) and record its stage, Territory checked, at once. Returns the remarks."""
     locks.check(ws, [prc])
     lyr = _layer(ws)
     f = find(ws, prc)
@@ -348,6 +353,7 @@ def mark_checked(ws, prc, note=""):
     lyr.beginEditCommand(f"COMELEC Cagayan QGIS: {_txt(f['PRC_NO'])} checked on the ground")
     lyr.changeAttributeValue(f.id(), lyr.fields().indexOf("REMARKS"), text[:254])
     lyr.endEditCommand()
+    locks.set_stage(ws, f, locks.CHECKED, locks.GROUND, note)   # 1.4.0: its stage, held to its shape and POP values
     return text[:254]
 
 
@@ -489,7 +495,7 @@ def merge_precincts(ws, numbers, keep=None):
             from . import pop_import
             pop_import.follow_merge(ws.gpkg, pop)
         except Exception:  # noqa: BLE001 - never fails a merge
-            pass
+            pass   # nosec B110
     P.recompute_totals(ws)
     return {"survivor": _txt(surv["PRC_NO"]), "spin_offs": spin, "voters": tot["TOT_RV"], "parts": _parts(geom),
             "merged": sorted(gone)}
@@ -538,3 +544,102 @@ def _blocks_follow(ws, key, mapping, rebuild=()):
         blocks.renumber(ws, key, mapping)
         if rebuild:
             blocks.rebuild(ws, key, only=rebuild)
+
+
+# ------------------------------------------------------------------------------------------ the update (1.4.0)
+def _pop_row(pop, no):
+    r = pop.rows.get(_txt(no).upper())
+    return r if r and not r.get("MERGED_INTO") else None
+
+
+def from_one(ws, new_no, src_no, share=None):
+    """"From one precinct" (1.4.0, the update in EO mode): a POP precinct that is not drawn yet (`new_no`, a number of
+    the POP kept in the workspace, in the same barangay) gets its territory out of precinct `src_no`.
+    The land is shared by POP voters, the new precinct's against those `src_no` keeps, along the streets where there
+    are roads (as Start a town divides a barangay: territories); `share` (above 0, below 1) gives the new precinct that
+    part of the land instead (the first piece of "From several precincts": then Give land from the others). A source
+    with no POP voters of its own (a number the POP dropped, e.g. one it renumbered) gives its whole territory: it takes
+    the new number and the new number's POP values. One edit command (the add-on's: the EO-mode guard keeps it), then
+    saved; the number guard fills the new precinct's POP values. Returns {"new", "from", "whole", "share_pct",
+    "m2_new", "m2_from"}. Raises ValueError in plain words (locks.Locked for a final precinct)."""
+    from . import territories as T
+    locks.check(ws, [src_no])
+    new_no = _txt(new_no).upper()
+    src = find(ws, src_no)
+    src_no = _txt(src["PRC_NO"]).upper()
+    pop = pop_table.load(ws.gpkg)
+    row = _pop_row(pop, new_no)
+    if row is None:
+        raise ValueError(f"{new_no} is not a precinct of the POP kept in this workspace: import the POP first")
+    key = P.brgy_key(src)
+    if pop_table._key(row.get("BRGY_CODE"), row.get("BRGY")) != key:
+        raise ValueError(f"The POP puts {new_no} in {row.get('BRGY') or '-'}, not in {_txt(src['BRGY'])}")
+    if any(_txt(f["PRC_NO"]).upper() == new_no for f in ws.precincts.getFeatures()):
+        raise ValueError(f"{new_no} is already drawn")
+    if share is not None and not 0.0 < float(share) < 1.0:
+        raise ValueError("The new precinct's part of the land must be more than none and less than all of it")
+    rv_new = _int(row.get("TOT_RV"))
+    src_row = _pop_row(pop, src_no)
+    rv_src = _int(src_row.get("TOT_RV")) if src_row else 0
+    lyr = _layer(ws)
+    i = lyr.fields().indexOf
+    if src_row is None and share is None:      # nothing of its own left: the new number takes the whole territory
+        vals = pop.values(new_no)
+        lyr.beginEditCommand(f"COMELEC Cagayan QGIS: {new_no} takes the territory of {src_no}")
+        lyr.changeAttributeValue(src.id(), i("PRC_NO"), new_no)
+        for k in pop_table.FILL_FIELDS:
+            if i(k) >= 0:
+                lyr.changeAttributeValue(src.id(), i(k), vals.get(k))
+        lyr.endEditCommand()
+        _save(lyr)
+        m2 = round(_m2(ws, src.geometry()))
+        return {"new": new_no, "from": src_no, "whole": True, "share_pct": 100.0, "m2_new": m2, "m2_from": 0}
+    w_new, w_src = (round(1000 * float(share)), round(1000 * (1 - float(share)))) if share is not None else \
+        (max(rv_new, 1), max(rv_src, 1))
+    # two size classes (n_est), so the divider never swaps the two numbers between the pieces (_renumber_nw_se)
+    groups = {src_no: {"rv": w_src, "n_est": 2}, new_no: {"rv": w_new, "n_est": 1}}
+    plan = T._plan(ws, src, key, _txt(src["BRGY"]), groups)
+    terr = plan.get("territories") or {}
+    if new_no not in terr or src_no not in terr:
+        raise ValueError(f"{src_no} could not be divided for {new_no} ({plan.get('reason') or 'no division found'}). "
+                         f"Give {new_no} its land from several precincts instead")
+    g_new, g_src = QgsGeometry(terr[new_no]), QgsGeometry(terr[src_no])
+    g_new.convertToMultiType()
+    g_src.convertToMultiType()
+    f = QgsFeature(lyr.fields())
+    for k, *_ in schema.ADMIN + schema.BRGY:   # where it is: the source's region, town and barangay
+        if i(k) >= 0:
+            f[k] = src[k]
+    f["PRC_NO"] = new_no
+    f.setGeometry(g_new)
+    lyr.beginEditCommand(f"COMELEC Cagayan QGIS: {new_no} from {src_no}")
+    lyr.changeGeometry(src.id(), g_src)
+    lyr.addFeature(f)          # the number guard fills its POP values (precincts.attach_number_guard)
+    lyr.endEditCommand()
+    _save(lyr)
+    return {"new": new_no, "from": src_no, "whole": False,
+            "share_pct": round(100.0 * w_new / (w_new + w_src), 1),
+            "m2_new": round(_m2(ws, g_new)), "m2_from": round(_m2(ws, g_src))}
+
+
+def land_to_one(ws, gone_no, to_no):
+    """A precinct the POP dropped (`gone_no`: drawn, and not a precinct of the POP kept in the workspace) gives all
+    its land to one neighbour of its barangay (`to_no`) and goes (1.4.0): merge_precincts' land-only merge, so the
+    neighbour and the stored POP gain no voters for it. Returns merge_precincts' result."""
+    pop = pop_table.load(ws.gpkg)
+    gone = find(ws, gone_no)
+    gone_no = _txt(gone["PRC_NO"]).upper()
+    if _pop_row(pop, gone_no) is not None:
+        raise ValueError(f"{gone_no} is still in the POP, with its voters: only a precinct the POP dropped gives its "
+                         "land this way")
+    to = find(ws, to_no)
+    if P.brgy_key(to) != P.brgy_key(gone):
+        raise ValueError(f"{_txt(to['PRC_NO'])} is not in {_txt(gone['BRGY'])}: its land goes to a precinct of the "
+                         "same barangay")
+    return merge_precincts(ws, [to, gone], keep=_txt(to["PRC_NO"]))
+
+
+def _save(lyr):
+    if not lyr.commitChanges(False):
+        raise RuntimeError(f"Saving failed: {lyr.commitErrors()}")
+    lyr.reload()                                           # QGIS 4 + GDAL: make sure the save reaches the file

@@ -21,8 +21,10 @@ from .compat import label_property, text_format
 
 ICON_DIR = os.path.join(os.path.dirname(__file__), "icons", "vc")
 
-BRGY_KEY = 'coalesce("BRGY_CODE", "BRGY")'
-ATLAS_BRGY_KEY = "coalesce(attribute(@atlas_feature, 'BRGY_CODE'), attribute(@atlas_feature, 'BRGY'))"
+# precincts.brgy_key as an expression: the PSGC code, else the name; a code left empty counts as none
+BRGY_KEY = """coalesce(nullif(to_string("BRGY_CODE"), ''), "BRGY")"""
+ATLAS_BRGY_KEY = ("coalesce(nullif(to_string(attribute(@atlas_feature, 'BRGY_CODE')), ''), "
+                  "attribute(@atlas_feature, 'BRGY'))")
 # True on the canvas, for the atlas feature itself, and for features of the atlas barangay.
 # Test @atlas_featureid, not @atlas_feature: the map canvas carries an empty atlas scope whose
 # @atlas_feature is an empty feature object (not NULL), while @atlas_featureid is NULL there.

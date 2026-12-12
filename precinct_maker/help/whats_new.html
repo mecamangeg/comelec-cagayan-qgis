@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>What's new in COMELEC Cagayan QGIS 1.3.0-beta10</title>
+<title>What's new in COMELEC Cagayan QGIS 1.4.0-beta1</title>
 <style>
 body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1b1b1b; }
 h1 { color: #0b3d91; font-size: 15pt; margin-bottom: 2px; }
@@ -13,7 +13,54 @@ th { background-color: #eef2f8; }
 </style>
 </head>
 <body>
-<h1>What's new in 1.3.0-beta10</h1>
+<h1>What's new in 1.4.0-beta1</h1>
+<h2>New in 1.4.0-beta1: EO mode and full mode</h2>
+<ul>
+<li>Every computer is now in <b>EO mode</b> unless the provincial office's <b>key file</b> is installed. In EO mode
+an Election Officer changes precinct boundaries, territory descriptions, where voting centers stand, and sitios and
+puroks. Precincts, their numbers and their voters change only through the POP. The town boundary, the barangays and
+the roads cannot be edited. A change beyond that, made with QGIS's own tools, is undone at once, with a message that
+says how to do it the right way.</li>
+<li><b>Full mode</b>, for the provincial office and EBAD, has every tool. <b>Install a key file...</b>, <b>Make a key
+file for another computer...</b> and <b>Remove this computer's key</b> are at the top of 1 Setup. Each map file opened
+in full mode records the day.</li>
+<li>EO mode has no Ask the AI and no AI companion.</li>
+</ul>
+<h2>New in 1.4.0-beta1: the EO's seven steps</h2>
+<ul>
+<li>In EO mode the panel opens on a status card: the town, the kit's ID, the POP and its date, the territories
+checked and left, and what is waiting. <b>Next step</b> opens the step that needs you: Open my kit, Update from the
+POP, Review what changed, Adjust boundaries, Check, Make the atlas, Send back.</li>
+<li><b>Open my kit</b> checks the kit first. It says FIX FIRST for a kit opened from inside its ZIP, a folder that
+cannot be written to or that OneDrive copies while you work, or an add-on older than the kit's. It keeps a copy of
+the kit as issued.</li>
+<li><b>Update from the POP</b> saves a restore point before every update, and the map is kept at each save.
+<b>Go back to a restore point...</b> takes the map back, even to the kit as issued.</li>
+<li><b>Review what changed</b> takes each new, dropped or changed precinct in turn: <b>From one precinct...</b>,
+<b>From several precincts...</b>, <b>Give its land to one precinct...</b>, <b>Territory checked...</b>.</li>
+<li><b>Send back</b> makes one ZIP for the provincial office: the map file, the atlas and the list of what changed
+since the kit.</li>
+</ul>
+<h2>New in 1.4.0-beta1: the POP's date on every map</h2>
+<ul>
+<li>Every map and atlas page prints the date of the POP it was made from. In the precinct atlas, a barangay that
+waits for a corrected POP prints DRAFT with its own POP date, and the final atlas waits for the corrected POP.</li>
+<li><b>Import POP</b> asks first when the file is older than the POP the map has, and shows both dates.</li>
+</ul>
+<h2>New in 1.4.0-beta1: receive a returned map (provincial office)</h2>
+<ul>
+<li>In 1 Setup, <b>Receive a returned map...</b> opens an EO's return. For each barangay it shows what changed since
+the office's own copy of the kit and how many precincts the EO checked. <b>Accept</b> records Province accepted (EBAD
+accepted on a computer whose key names EBAD); <b>Send back...</b> asks for the reason; <b>Mark replaced by the newer
+kit</b> is for a town with a newer kit. <b>Make the reply for the EO</b> saves a table that opens in Excel.</li>
+<li><b>Start all</b> gives each kit its own ID and writes <b>Kits_index.csv</b>: one row per kit, with the day it was
+issued and what it was made from.</li>
+</ul>
+<h2>Fixed in 1.4.0-beta1</h2>
+<ul>
+<li>A map file that cannot be saved (read-only, or in a folder that cannot be written to) now says it cannot be
+edited when you start editing. Before, editing started and the changes could not be saved.</li>
+</ul>
 <h2>New in 1.3.0-beta10: precinct tables that fit the page</h2>
 <ul>
 <li>In the barangay atlas, a barangay with 10 precincts or more prints its precinct table <b>under the map</b>,

@@ -308,7 +308,9 @@ def follow_merge(gpkg, before, still_to_draw=None):
 
 # The information table's POP record (provenance only): which file the stored POP came from, and which POP numbers to
 # draw are new against the earlier POP. quick._record_file writes it.
-PROVENANCE = ("pop_file", "pop_sha256", "pop_loaded_at", "pop_digest", "pop_new")
+# pop_date (1.4.0, decision 3a): the POP's report date as the file states it (YYYY-MM-DD), "" when not stated
+# pop_waiting (1.4.0, mixed POP): the barangays that wait for a corrected POP (waiting_record), "" when none
+PROVENANCE = ("pop_file", "pop_sha256", "pop_loaded_at", "pop_digest", "pop_new", "pop_date", "pop_waiting")
 
 
 def record_of(meta):
@@ -322,10 +324,14 @@ def put_back_record(gpkg, saved):
     and Needs your attention keeps the numbers new against the earlier POP as new (review4 Low 7). A row the record
     did not have then is emptied; no row is added for nothing."""
     from . import workspace as W
-    now = W.read_meta(gpkg)
-    keys = [k for k in PROVENANCE if k in saved or now.get(k)]
-    if keys:
-        W.write_meta(gpkg, **{k: saved.get(k, "") for k in keys})
+    rows = record_back(W.read_meta(gpkg), saved)
+    if rows:
+        W.write_meta(gpkg, **rows)
+
+
+def record_back(now, saved):
+    """The rows put_back_record writes over the information table `now`: {key: text}."""
+    return {k: saved.get(k, "") for k in PROVENANCE if k in saved or now.get(k)}
 
 
 def file_sha256(path):
@@ -390,23 +396,29 @@ def _file_check(ws, path, headers, rows, mapping, brgy_code):
                          f"{'it' if n == 1 else 'them all'}. Nothing was changed.")
 
 
-def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, headers=None):
+def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, headers=None, mixed=None):
     """What importing this POP would do, worked out without writing anything (POP-G2): no edit, no snapshot, no Undo
     step. apply_plan(ws, plan) then writes it. Returns a dict: "records" (the POP table to store), "changes"
     ({precinct fid: {field: new value}}, only the values that differ), "b_changes" (the barangays' POP_ORDER),
     "report" (import_pop's report), "diff" (diff_plan: what the preview lists), "digest" (what the plan was made
     from: quick.import_pop compares it), "first" (no POP stored yet), "nothing" (nothing would change), "resign"
     (the final precincts it changes), "renumbered" (barangays that look renumbered, POP-D7), "partial" (barangays
-    with drawn precincts that the POP has no rows for), "pop_new" (the numbers to draw that are new against the
-    earlier POP; none on a first import) and, with nothing to update, "named" (step 3 already names this file:
-    names_file).
+    with drawn precincts that the POP has no rows for), "older" (this POP's date is before the date of the POP the map
+    has: {"file", "map"}, both YYYY-MM-DD; None otherwise, also when either date is not stated), "pop_new" (the
+    numbers to draw that are new against the earlier POP; none on a first import) and, with nothing to update, "named"
+    (step 3 already names this file: names_file).
 
     The POP wins everywhere (the owner's decision of 8 December): a final (locked) precinct takes the POP's values too
     (POP-D5), and a drawn number the POP no longer has loses them (POP-D2); neither shape is touched. A number the POP
     puts in another barangay is not filled (POP-D3). Barangays are matched by the add-on's one rule (match_barangays).
     A file without a cluster column leaves the clustered numbers as they are.
     rows, brgy_code: as import_pop (headers: the file's columns, when rows are given). A file Check POP file would
-    stop (FIX FIRST), or another town's POP, is refused (PopRefused) before anything is worked out."""
+    stop (FIX FIRST), or another town's POP, is refused (PopRefused) before anything is worked out.
+
+    Mixed POP (1.4.0, EO mode; mixed=None: EO mode decides, eo_mode.is_full): a barangay the map cannot take from this
+    POP, one it has no rows for ("partial") or one where it looks renumbered, is not asked about: it waits for a
+    corrected POP (hold_back). It keeps its rows of the stored POP, each with its own POP_DATE, and its precincts keep
+    their values; "waiting" lists it. Every stored row carries the POP_DATE of the file it came from."""
     from . import locks
     if rows is None:
         headers, rows = _read(path)
@@ -479,6 +491,10 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
 
     # Keep the POP in the workspace: new precincts then take their barangay's next POP number.
     old = pop_table.load(ws.gpkg)          # the table being replaced: its merge marks are kept where they hold
+    file_date = _file_date(path)          # 1.4.0: each stored row's POP_DATE
+    listed = len([k for k in order if k in index.info])   # the map's barangays this file puts in order
+    order = full_order(order, index, old)
+    place = {k: i + 1 for i, k in enumerate(order)}
     cluster = bool(mapping.get("cluster"))  # no cluster column: the clustered numbers are left as they are
     vals, records = {}, []                 # vals: number -> what the POP row and the precinct on it get
     for num, g in sorted(groups.items()):
@@ -493,9 +509,10 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
         records.append({
             "PRC_NO": f"{num}A", "BRGY": b["BRGY"] if b else (g["brgy"] or None),
             "BRGY_CODE": (b["BRGY_CODE"] or None) if b else None,
-            "POP_ORDER": order.index(g["key"]) + 1 if g.get("key") in order else None,
+            "POP_ORDER": place.get(g.get("key")),
             **vals[num], "VC_NAME": g["vc"] or None,
-            "VC_SPINS": json.dumps(g["vc_spins"], sort_keys=True) if g["vc_spins"] else None})
+            "VC_SPINS": json.dumps(g["vc_spins"], sort_keys=True) if g["vc_spins"] else None,
+            "POP_DATE": file_date or None})
     by_no = {r["PRC_NO"]: r for r in records}
     kept, dropped = merge_marks(ws, old, by_no)
     into = {}
@@ -596,12 +613,11 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
             partial_effects.setdefault(index.name(here), {"cleared": [], "kept": []}).setdefault(what, []).append(prc)
 
     b_changes, order_set = {}, 0
-    if set_order and order:
+    if set_order and listed:
+        order_set = listed
         for fid, info in index.info.items():
-            if fid in order:
-                order_set += 1
-                if info["POP_ORDER"] != str(order.index(fid) + 1):
-                    b_changes[fid] = {"POP_ORDER": order.index(fid) + 1}
+            if fid in place and info["POP_ORDER"] != str(place[fid]):
+                b_changes[fid] = {"POP_ORDER": place[fid]}
 
     missing = sorted((g["mother"] or f"{num}A") + (f" ({g['brgy']})" if g["brgy"] else "")
                      for num, g in groups.items() if num not in matched and f"{num}A" not in kept)
@@ -611,6 +627,28 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
     for num, g in groups.items():
         if isinstance(g.get("key"), int) and f"{num}A" not in kept:
             pop_in.setdefault(g["key"], set()).add(num)
+    from . import eo_mode
+    from . import workspace as W
+    meta = W.read_meta(ws.gpkg) if old else {}
+    waiting = []
+    if (not eo_mode.is_full() if mixed is None else mixed) and old:
+        why = {fid: "partial" for fid in partial_fids(index, drawn, named)}
+        why.update({fid: "renumbered" for fid in renumbered_fids(index, drawn, pop_in, len(brgy_mismatch))})
+        if why:
+            held = hold_back(ws, index, groups, records, old, why, meta.get("pop_date") or "", place, waiting_of(meta))
+            records, waiting = held["records"], held["waiting"]
+            out = held["precincts"]          # precinct fids in the waiting barangays: the update leaves them alone
+            changes = {fid: d for fid, d in changes.items() if fid not in out}
+            items = [x for x in items if x["fid"] not in out]
+            final_items = [x for x in final_items if x["fid"] not in out]
+            gone = [x for x in gone if x["pfid"] not in out]
+            to_draw = [(no, g) for no, g in to_draw if g.get("key") not in held["fids"]]
+            missing = sorted((g["mother"] or f"{num}A") + (f" ({g['brgy']})" if g["brgy"] else "")
+                             for num, g in groups.items() if num not in matched and f"{num}A" not in kept
+                             and g.get("key") not in held["fids"])
+            partial, partial_effects = [], {}
+            off_map += held["dropped"]
+    history = plan_history(headers, rows, mapping, groups, drawn, waiting)
     plan = {
         "path": path, "mapping": dict(mapping), "set_order": set_order, "records": records, "changes": changes,
         "b_changes": b_changes, "first": not old, "unchanged": unchanged, "items": items, "final_items": final_items,
@@ -626,12 +664,11 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
         "barangays_matched": len({g["key"] for g in groups.values() if isinstance(g.get("key"), int)}),
         # final precincts whose lock follows the update (locks.resign): those changed by it
         "resign": sorted({x["prc"] for x in final_items} | {x["prc"] for x in gone if x["final"] and x["fields"]}),
-        "renumbered": renumbered_barangays(index, drawn, pop_in, len(brgy_mismatch)),
-        "partial": partial, "partial_effects": partial_effects,
+        "renumbered": [] if waiting else renumbered_barangays(index, drawn, pop_in, len(brgy_mismatch)),
+        "partial": partial, "partial_effects": partial_effects, "waiting": waiting, "history": history,
+        "older": older_dates(file_date, meta, old),
         "digest": _digest(ws, rows, mapping, set_order, old, final, index),
     }
-    from . import workspace as W
-    meta = W.read_meta(ws.gpkg) if old else {}
     # The POP precincts not drawn yet that are new against the earlier POP (an amendment's), with those an earlier
     # update found new and that are still not drawn: Needs your attention gives them the hint to draw them by changing
     # the neighbouring territories or by splitting one mother precinct. The others, a first import's all, are still
@@ -639,7 +676,9 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
     was_new = set((meta.get("pop_new") or "").split()) if old and trusted(meta, old) else set()
     plan["pop_new"] = sorted(x["prc"] for x in plan["to_draw"]
                              if old and (x["prc"] not in old.rows or x["prc"] in was_new))
-    plan["nothing"] = not changes and not b_changes and _row_set(records) == _row_set(old.rows.values())
+    # a barangay that starts to wait for a corrected POP (its pages print DRAFT), or no longer waits, is a change too
+    plan["nothing"] = not changes and not b_changes and _row_set(records) == _row_set(old.rows.values()) \
+        and {w["key"] for w in waiting} == set(waiting_of(meta))
     if plan["nothing"]:   # the stored POP is this file's: does step 3 name it already? (else the window offers to)
         plan["named"] = bool(old) and names_file(meta, old, path)
     plan["diff"] = diff_plan(ws, plan, old)
@@ -668,9 +707,42 @@ def plan_import(ws, path, mapping, set_order=True, rows=None, brgy_code=None, he
         "to_draw": {b: nos for b, nos in d["new"].items()}, "pop_new": d["pop_new"],
         "unplaced": [UNPLACED_TEXT[u["kind"]].format(prc=u["prc"], brgy=u["brgy"]) for u in d["unplaced"]],
         "renumbered": d["renumbered"], "partial": d["partial"], "partial_effects": d["partial_effects"],
-        "matched_by_code": plan["basis"]["code"], "matched_by_name": plan["basis"]["name"],
+        "older": d["older"], "matched_by_code": plan["basis"]["code"], "matched_by_name": plan["basis"]["name"],
+        "waiting": [waiting_text(w) for w in waiting],
+        "history": [history_text(h) for h in history],
     }
     return plan
+
+
+def full_order(order, index, old):
+    """The barangays in the POP's order, with no two in one place: the file's own order (`order`: its barangays, as map
+    fids or as keys of barangays that are not on the map), and each other barangay of the map that already has a place
+    (one the file leaves out: it waits for a corrected POP, or keeps its precincts as drawn) put back after the barangay
+    it follows now. So a file with the rest of the town in the same order changes nobody's place. The place now: the
+    map's POP_ORDER, else the stored POP's (`old`)."""
+    stored = {}                       # {barangay key, or "?NAME" (_row_key) of one not on the map: its place}
+    for r in old.rows.values():
+        if r.get("POP_ORDER"):
+            k = pop_table._key(r.get("BRGY_CODE"), r.get("BRGY"))
+            stored.setdefault(k if r.get("BRGY_CODE") else "?" + normalize_brgy(r.get("BRGY")), int(r["POP_ORDER"]))
+            stored.setdefault(k, int(r["POP_ORDER"]))
+    now = {k: stored[k] for k in order if not isinstance(k, int) and k in stored}
+    for fid, info in index.info.items():
+        n = info["POP_ORDER"] if info["POP_ORDER"].isdigit() else \
+            stored.get(pop_table._key(info["BRGY_CODE"], info["BRGY"]))
+        if n:
+            now[fid] = int(n)
+    out = list(order)
+    for fid in sorted((k for k in now if k not in order), key=lambda k: (now[k], index.name(k).casefold(), k)):
+        before = [k for k in out if k in now and now[k] <= now[fid]]
+        out.insert(out.index(max(before, key=lambda k: (now[k], out.index(k)))) + 1 if before else 0, fid)
+    return out
+
+
+def partial_fids(index, drawn, named):
+    """partial_barangays' barangays, as map fids."""
+    here = {fid for fids in drawn.values() for fid in fids if isinstance(fid, int)}
+    return sorted(here - named)
 
 
 def partial_barangays(index, drawn, named):
@@ -679,8 +751,7 @@ def partial_barangays(index, drawn, named):
     POP values of every precinct drawn there, so the update asks first (the owner's decision of 8 December,
     afternoon, beta9 round 4). drawn: {number: [map barangay fid of each precinct drawn with it]}. Names, sorted.
     What it does to each precinct drawn there is plan_import's "partial_effects" (partial_effects words it)."""
-    here = {fid for fids in drawn.values() for fid in fids if isinstance(fid, int)}
-    return sorted((index.name(fid) for fid in here - named), key=lambda n: (n.casefold(), n))
+    return sorted((index.name(fid) for fid in partial_fids(index, drawn, named)), key=lambda n: (n.casefold(), n))
 
 
 def few_names(names, few=5):
@@ -741,10 +812,36 @@ def partial_stop(names):
             "from it all the same, press Import POP again and answer Update the map.")
 
 
+def older_dates(file_date, meta, old):
+    """{"file", "map"} (YYYY-MM-DD) when the POP file's date is before the date of the POP the map has: the one the
+    information table records, else the latest of the stored rows. None otherwise: the same day, a later one, a first
+    import, or a date that is not stated (nothing to compare)."""
+    now = (meta.get("pop_date") or max((r.get("POP_DATE") or "" for r in old.rows.values()), default="")) if old else ""
+    return {"file": file_date, "map": now} if file_date and now and file_date < now else None
+
+
+def older_words(older):
+    """The older POP question's first sentence, with both dates."""
+    from . import pop_check
+    return (f"This POP is older than the one the map has: it is dated {pop_check.date_words(older['file'])}, and the "
+            f"map has the POP of {pop_check.date_words(older['map'])}.")
+
+
+def older_stop(older):
+    """The refusal when a POP is older than the one the map has and the EO has not confirmed the update."""
+    return (f"{older_words(older)} Nothing was changed. To use the older POP all the same, press Import POP again and "
+            "answer Use the older POP.")
+
+
 RENUMBERED_MIN = 2   # POP-D7 (8 December): see renumbered_barangays
 
 
 def renumbered_barangays(index, drawn, pop_in, moved):
+    """renumbered_fids, as the barangays' names (sorted)."""
+    return sorted(index.name(fid) for fid in renumbered_fids(index, drawn, pop_in, moved))
+
+
+def renumbered_fids(index, drawn, pop_in, moved):
     """The barangays where the POP looks renumbered (POP-D7; the EO must confirm such an update, question 9).
     A barangay looks renumbered when at least RENUMBERED_MIN (2) of its drawn mother numbers are no longer its numbers
     in the POP, at least 2 of the POP's numbers for it are not drawn in it, and the lost ones are at least half of
@@ -771,7 +868,183 @@ def renumbered_barangays(index, drawn, pop_in, moved):
         for fid, nums in here.items():
             if any(fid2 != fid for n in nums for fid2 in pop_in if n in pop_in[fid2]):
                 out.add(fid)
-    return sorted(index.name(fid) for fid in out)
+    return sorted(out)
+
+
+# Mixed POP (1.4.0): why a barangay waits for a corrected POP, in the EO's words
+WAITING_WHY = {"partial": "this POP has no rows for it",
+               "renumbered": "this POP looks renumbered there",
+               "taken": "this POP gives its numbers to a barangay that waits"}
+
+
+def _file_date(path):
+    """The POP file's report date (pop_check.pop_date), "" when it states none or cannot be read again."""
+    try:
+        from . import pop_check
+        return pop_check.pop_date(path)["date"] or "" if path and os.path.exists(path) else ""
+    except Exception:  # noqa: BLE001 - no date is not an error
+        return ""
+
+
+def hold_back(ws, index, groups, records, old, why, old_date, place, was=None):
+    """Mixed POP: the barangays of `why` ({map fid: "partial" | "renumbered"}) wait for a corrected POP. Each keeps its rows
+    of the stored POP (`old`, a pop_table.Pop), with their own POP_DATE (else `old_date`, the date the information table
+    records; for a barangay that waits already, `was`: waiting_of, the date it waits with, which may be "not stated":
+    never the later POP's), and the new POP's rows for it are left out; only its place in the barangays' order is the
+    new one (`place`: {fid: POP_ORDER}, full_order), so that no two barangays have the same. A number the new POP gives
+    another barangay of the map while a waiting one keeps it makes that barangay wait too ("taken"), until no number is
+    held twice; such a number in a barangay that is not on the map is left out of the new rows ("dropped"). Returns
+    {"records", "waiting": [{"brgy", "key", "fid", "why", "pop_date", "numbers"}], "fids", "precincts" (the precinct
+    fids drawn there), "dropped"}."""
+    def key_of(fid):
+        info = index.info.get(fid, {})
+        return pop_table._key(info.get("BRGY_CODE") or None, info.get("BRGY"))
+
+    rec_fid = {f"{num}A": g.get("key") for num, g in groups.items()}
+    why = dict(why)
+    while True:
+        keys = {key_of(fid): fid for fid in why}
+        kept_old = [r for r in old.rows.values() if pop_table._key(r.get("BRGY_CODE"), r.get("BRGY")) in keys]
+        held = {r["PRC_NO"] for r in kept_old}
+        new = [r for r in records if rec_fid.get(r["PRC_NO"]) not in why]
+        more = {rec_fid[r["PRC_NO"]] for r in new if r["PRC_NO"] in held and isinstance(rec_fid.get(r["PRC_NO"]), int)}
+        if not more:
+            break
+        why.update({fid: "taken" for fid in more})
+    clash = [r for r in new if r["PRC_NO"] in held]
+    dropped = [f"{r['PRC_NO']}: this POP puts it in {r.get('BRGY') or '-'}, which is not on the map, while a barangay "
+               "that waits for a corrected POP keeps it: not stored" for r in clash]
+    new = [r for r in new if r["PRC_NO"] not in held]
+    dated = {k: (was or {})[k].get("pop_date") or "" if k in (was or {}) else old_date for k in keys}
+    kept = [dict(r, POP_DATE=r.get("POP_DATE") or dated[pop_table._key(r.get("BRGY_CODE"), r.get("BRGY"))] or None,
+                 POP_ORDER=place.get(
+        keys[pop_table._key(r.get("BRGY_CODE"), r.get("BRGY"))], r.get("POP_ORDER"))) for r in kept_old]
+    precincts = {f.id() for f in ws.precincts.getFeatures() if index.of_feature(f) in why}
+    waiting = []
+    for fid, w in sorted(why.items(), key=lambda kv: (index.name(kv[0]).casefold(), kv[0])):
+        mine = [r for r in kept if pop_table._key(r.get("BRGY_CODE"), r.get("BRGY")) == key_of(fid)]
+        dates = [r["POP_DATE"] for r in mine if r.get("POP_DATE")]
+        waiting.append({"brgy": index.name(fid), "key": key_of(fid), "fid": fid, "why": w,
+                        "pop_date": max(set(dates), key=dates.count) if dates else (dated[key_of(fid)] or ""),
+                        "numbers": sorted(r["PRC_NO"] for r in mine)})
+    return {"records": new + kept, "waiting": waiting, "fids": set(why), "precincts": precincts, "dropped": dropped}
+
+
+def waiting_text(w):
+    """One waiting barangay in the EO's words (the import's report and preview)."""
+    from . import pop_check
+    date = pop_check.date_words(w.get("pop_date") or "")
+    keeps = f"the POP of {date}" if date else "its earlier POP (date not stated)"
+    return (f"{w['brgy']} waits for a corrected POP: {WAITING_WHY.get(w['why'], w['why'])}. It keeps {keeps} until "
+            "then; its pages print DRAFT, and the final atlas waits for it.")
+
+
+# POP history (1.4.0, 12.2: EBAD may add these columns): read by the column's name, whatever its case or spacing
+HISTORY_COLUMNS = {"RENUMBERED_FROM": "renumbered", "SPLIT_FROM": "split", "MERGED_INTO": "merged"}
+
+
+def _history_columns(headers):
+    """{kind: column} of the history columns the file has (RENUMBERED_FROM, SPLIT_FROM, MERGED_INTO, any case)."""
+    out = {}
+    for h in headers or ():
+        k = re.sub(r"[^A-Z0-9]+", "_", str(h).upper()).strip("_")
+        if k in HISTORY_COLUMNS:
+            out.setdefault(HISTORY_COLUMNS[k], h)
+    return out
+
+
+def plan_history(headers, rows, mapping, groups, drawn, waiting=()):
+    """What the POP's own history says to do with the territories (1.4.0), when the file has history columns:
+    - a new mother precinct RENUMBERED_FROM a drawn number the POP dropped takes that territory whole (from_one);
+    - a spin-off (NNNNB...) RENUMBERED_FROM a drawn number the POP dropped: that precinct was merged into NNNNA, which
+      takes its land (land_to_one);
+    - a new mother precinct SPLIT_FROM a drawn precinct of the POP is cut out of it, sized by voters (from_one);
+    - a row MERGED_INTO a drawn precinct, whose own mother number is drawn and dropped by the POP: that land goes to
+      the precinct named (land_to_one).
+    Without history columns, the EO chooses (Needs your attention: from one precinct, or from several). A barangay that
+    waits for a corrected POP gets nothing. Returns [{"do": "from_one" | "land_to_one", "new"/"gone", "from"/"to",
+    "why"}], each number once."""
+    cols = _history_columns(headers)
+    if not cols:
+        return []
+    held = {n for w in waiting for n in w.get("numbers", ())}
+    drawn_nos = {f"{n}A" for n in drawn}
+    in_pop = {f"{n}A" for n in groups}
+    out, used = [], set()
+
+    def num(v):
+        v = normalize_precinct(_txt(v))
+        return v if re.match(r"^\d{4}[A-Z]$", v) else ""
+
+    for r in rows:
+        no = num(r.get(mapping.get("precinct") or "", ""))
+        if not no:
+            continue
+        mother = f"{no[:4]}A"
+        for kind, col in cols.items():
+            v = num(r.get(col, ""))
+            if not v or v in held or no in held:
+                continue
+            vm = f"{v[:4]}A"
+            if kind == "renumbered" and vm in drawn_nos and vm not in in_pop:
+                if no == mother and mother not in drawn_nos:
+                    out.append({"do": "from_one", "new": mother, "from": vm, "why": f"{mother} was {vm}"})
+                elif no != mother and mother in drawn_nos:
+                    out.append({"do": "land_to_one", "gone": vm, "to": mother, "why": f"{vm} became {no}"})
+            elif kind == "split" and no == mother and mother not in drawn_nos and vm in drawn_nos and vm in in_pop:
+                out.append({"do": "from_one", "new": mother, "from": vm, "why": f"{mother} was split from {vm}"})
+            elif kind == "merged" and mother in drawn_nos and mother not in in_pop and vm in drawn_nos:
+                out.append({"do": "land_to_one", "gone": mother, "to": vm, "why": f"{mother} was merged into {vm}"})
+    keep = []
+    for h in out:                        # each number once: the first the file gives
+        nos = {h.get("new"), h.get("gone")} - {None}
+        if nos & used:
+            continue
+        used |= nos
+        keep.append(h)
+    return keep
+
+
+def history_text(h):
+    """One history step in the EO's words (the preview and the report)."""
+    if h["do"] == "from_one":
+        return f"{h['new']} gets its territory from {h['from']} ({h['why']}, the POP says)."
+    return f"{h['gone']} gives its land to {h['to']} ({h['why']}, the POP says)."
+
+
+def apply_history(ws, plan):
+    """Do the POP's history steps (plan_history) after the update, each as the add-on's own edit (finetune.from_one,
+    land_to_one). A step that cannot be done is left to the EO, with why. Returns {"done": [text], "left": [text]}."""
+    from . import finetune, locks
+    done, left = [], []
+    for h in plan.get("history") or ():
+        try:
+            if h["do"] == "from_one":
+                finetune.from_one(ws, h["new"], h["from"])
+            else:
+                finetune.land_to_one(ws, h["gone"], h["to"])
+            done.append(history_text(h))
+        except (ValueError, locks.Locked) as exc:
+            left.append(f"{history_text(h)[:-1]}: not done, {exc}")
+    return {"done": done, "left": left}
+
+
+def waiting_of(meta):
+    """The barangays that wait for a corrected POP, as the information table records them (pop_waiting, written with
+    the POP record by quick._record_file): {barangay key: {"brgy", "why", "pop_date"}}; {} when none."""
+    try:
+        data = json.loads(meta.get("pop_waiting") or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def waiting_record(waiting):
+    """plan_import's "waiting" as the information table keeps it (pop_waiting): "" when none."""
+    if not waiting:
+        return ""
+    return json.dumps({w["key"]: {"brgy": w["brgy"], "why": w["why"], "pop_date": w["pop_date"]} for w in waiting},
+                      sort_keys=True)
 
 
 def precinct_key(f):
@@ -789,9 +1062,9 @@ def diff_plan(ws, plan, old_pop):
     numbers the POP no longer has, whose POP values are cleared, [{prc, brgy, voters, fields}]; "new": {barangay:
     [numbers to draw]}; "unplaced": the numbers not drawn whose barangay is not one of the map's, [{prc, brgy, kind}]
     (kind: unplaced_kind, as Needs your attention words them); "moved", "off_map", "conflicts": not filled, the EO
-    decides; "renumbered": barangays that
-    look renumbered (POP-D7); "cluster_kept": the file has no cluster column; "changed" (precincts that change),
-    "same" (drawn POP precincts that stay as they are), "first" and "nothing"."""
+    decides; "renumbered": barangays that look renumbered (POP-D7); "older": plan_import's; "cluster_kept": the file
+    has no cluster column; "changed" (precincts that change), "same" (drawn POP precincts that stay as they are),
+    "first" and "nothing"."""
     out = {k: [] for k in ("voters", "spins", "clusters", "vc", "sex", "hand")}
     group = {"TOT_RV": "voters", "SPIN_OFFS": "spins", "CP_NO": "clusters", "VC_NAME": "vc", "MALE_REG": "sex",
              "FEMALE_REG": "sex"}
@@ -820,8 +1093,11 @@ def diff_plan(ws, plan, old_pop):
     out["conflicts"] = list(plan["conflicts"])
     out["renumbered"] = list(plan.get("renumbered", []))
     out["partial"] = list(plan.get("partial", []))
+    out["older"] = dict(plan["older"]) if plan.get("older") else None
     out["partial_effects"] = {b: {k: list(v) for k, v in e.items()} for b, e in plan.get("partial_effects", {}).items()}
     out["pop_new"] = list(plan.get("pop_new", []))
+    out["waiting"] = [dict(w) for w in plan.get("waiting", [])]
+    out["history"] = [dict(h) for h in plan.get("history", [])]
     out["cluster_kept"] = plan.get("cluster_kept", False)
     out["changed"] = len(plan["changes"])
     out["same"] = plan.get("unchanged", 0)
@@ -842,7 +1118,7 @@ def apply_plan(ws, plan):
 
 
 def import_pop(ws, path, mapping, set_order=True, rows=None, brgy_code=None, headers=None, renumbered_ok=False,
-               partial_ok=False):
+               partial_ok=False, older_ok=False):
     """Apply a POP file to the workspace: apply_plan(ws, plan_import(...)). Returns a report dict; "merges_kept"
     counts the merged numbers kept as merged ("merges_kept_list": "0212A into 0211A" ...), "merges_dropped" says
     which merges no longer hold, and why.
@@ -854,10 +1130,13 @@ def import_pop(ws, path, mapping, set_order=True, rows=None, brgy_code=None, hea
     row the function gives None keeps its voters with no territory; None matches them by code, then by name.
     A POP whose barangay codes all belong to another town than the workspace's (CM_CODE) is refused before anything
     is written. So is one that looks renumbered (POP-D7) or has no rows for barangays with drawn precincts (the
-    owner's decision of 8 December, afternoon), unless renumbered_ok / partial_ok say the EO confirmed it: the EO
-    answers both questions in the Import POP window (quick.import_pop). Start a town and Start all import into a
-    workspace with nothing drawn yet, where neither question can arise."""
+    owner's decision of 8 December, afternoon), or is older than the POP the map has (1.4.0), unless renumbered_ok /
+    partial_ok / older_ok say the EO confirmed it: the EO answers these questions in the Import POP window
+    (quick.import_pop). Start a town and Start all import into a workspace with nothing drawn yet and no POP, where
+    none of them can arise."""
     plan = plan_import(ws, path, mapping, set_order, rows=rows, brgy_code=brgy_code, headers=headers)
+    if plan["older"] and not older_ok:
+        raise PopRefused(older_stop(plan["older"]))
     if plan["renumbered"] and not renumbered_ok:
         raise PopRefused(renumbered_stop(plan["renumbered"]))
     if plan["partial"] and not partial_ok:

@@ -1,10 +1,11 @@
 """QGIS plugin class: menu entry, toolbar button and the COMELEC Cagayan QGIS panel."""
 import os
+import traceback
 
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QIcon
 
-from .compat import QAction, log_text
+from .compat import QAction, log_text, log_warning
 
 MENU = "&COMELEC Cagayan QGIS"
 
@@ -32,6 +33,8 @@ class PrecinctMakerPlugin:
                        "the manuals. It changes nothing.")
         ask.toggled.connect(self.show_ask)
         self.ask_action = ask
+        from . import eo_mode
+        ask.setVisible(eo_mode.is_full())          # EO mode (1.4.0): no AI
         self.actions = [main, guide, ask]
         # Its own toolbar, with the name beside the icon: on a narrow screen QGIS's crowded Plugins toolbar hides
         # icons behind its » arrow, and an icon alone is easy to miss.
@@ -54,7 +57,7 @@ class PrecinctMakerPlugin:
             if ws and ws.is_complete():
                 workspace.activate(ws)
         except Exception:  # noqa: BLE001 - never block opening a project
-            pass
+            log_warning("The map's project could not be set up in full:\n" + traceback.format_exc())
 
     def _ensure_dock(self):
         if self.dock is None:
@@ -62,8 +65,20 @@ class PrecinctMakerPlugin:
             self.dock = PrecinctMakerDock(self.iface, self.iface.mainWindow())
             self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock)
             self.dock.visibilityChanged.connect(self._sync_action)
-            self._add_ask()
+            self.dock.mode_changed.connect(self._mode_changed)
+            from . import eo_mode
+            if eo_mode.is_full():                  # EO mode (1.4.0): no Ask the AI panel
+                self._add_ask()
         return self.dock
+
+    def _mode_changed(self, full):
+        """The key file was installed or removed: Ask the AI follows (EO mode has no AI)."""
+        self.ask_action.setVisible(full)
+        if full and self.ask is None:
+            self._add_ask()
+            self.dock.raise_()
+        elif not full and self.ask is not None:
+            self.ask.hide()
 
     def _add_ask(self):
         """The Ask the AI panel, tabbed beside the add-on's panel (the add-on's panel stays in front). Never blocks
@@ -86,7 +101,6 @@ class PrecinctMakerPlugin:
             self.ask.visibilityChanged.connect(self._sync_ask)
             self.dock.raise_()
         except Exception:  # noqa: BLE001 - the chat must never stop the add-on's panel from opening
-            import traceback
             from qgis.core import Qgis, QgsMessageLog
             QgsMessageLog.logMessage(log_text("Ask the AI could not be opened:\n" + traceback.format_exc()),
                                      "COMELEC Cagayan QGIS", Qgis.MessageLevel.Warning)
@@ -104,7 +118,8 @@ class PrecinctMakerPlugin:
 
     def show_ask(self, visible=True):
         self._ensure_dock()
-        if self.ask is None:
+        from . import eo_mode
+        if self.ask is None or visible and not eo_mode.is_full():
             self._sync_ask(False)
             return
         self.ask.setVisible(visible)
@@ -136,7 +151,12 @@ class PrecinctMakerPlugin:
         try:
             blocks.detach()
         except Exception:  # noqa: BLE001 - unloading never fails over a hook already gone
-            pass
+            pass   # nosec B110
+        from . import eo_mode                    # EO mode's guards are this version's code too
+        try:
+            eo_mode.detach()
+        except Exception:  # noqa: BLE001 - unloading never fails over a guard already gone
+            pass   # nosec B110
         from . import precincts
         for lid, guard in list(precincts._GUARDS.items()):
             lyr = QgsProject.instance().mapLayer(lid)

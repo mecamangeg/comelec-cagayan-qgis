@@ -43,6 +43,7 @@ class AreaMapDialog(QDialog):
         self.errors = []
         self.extra = {}             # {kind: path} of "My files are in different folders..."
         self._busy = self._stop_asked = False
+        self._browse_btns = []      # each row's Browse... (_row): off while a step runs
         s = QgsSettings()
         lay = QVBoxLayout(self)
         lay.addWidget(label("A map of your province, of one legislative district, or of the region: the towns shaded "
@@ -136,6 +137,7 @@ class AreaMapDialog(QDialog):
         h.addWidget(edit, 1)
         browse = _named(QPushButton("Browse..."), f"Browse: {title}")
         browse.clicked.connect(lambda: self._browse(edit, title))
+        self._browse_btns.append(browse)
         h.addWidget(browse)
         if extra is not None:
             h.addWidget(extra)
@@ -160,7 +162,8 @@ class AreaMapDialog(QDialog):
 
     def _sync(self):
         free = not self._busy
-        for w in (self.folder_edit, self.look_btn, self.other_btn, self.kits_edit, self.paper, self.out_edit):
+        for w in (self.folder_edit, self.look_btn, self.other_btn, self.kits_edit, self.paper, self.out_edit,
+                  *self._browse_btns):
             w.setEnabled(free)
         self.scope.setEnabled(free and self.scope.count() > 0)
         self.check_btn.setEnabled(free and self.chosen() is not None)
@@ -228,11 +231,16 @@ class AreaMapDialog(QDialog):
     def _town_progress(self, i, n, name):
         self._scan_progress(i / n if n else None, f"Reading {name} ({i + 1} of {n})...")
 
+    def _writing(self):
+        """The PDF itself is being written: QGIS cannot stop that part, so Stop is off and the window says so."""
+        self.stop_btn.setEnabled(False)
+        self._scan_progress(None, "Writing the PDF (this part cannot be stopped)...")
+
     def cancelled(self):
         return self._stop_asked
 
     def stop(self):
-        if self._busy:
+        if self._busy and self.stop_btn.isEnabled():
             self._stop_asked = True
             self.stop_btn.setEnabled(False)
             self.busy_label.setText("Stopping...")
@@ -346,7 +354,8 @@ class AreaMapDialog(QDialog):
         kind, key = self.chosen()
         res = self._run(lambda: area_maps.make_area(self.scan, kind, key, self.settings(),
                                                     self._folder(self.kits_edit) or None, mode, out,
-                                                    progress=self._town_progress, cancelled=self.cancelled),
+                                                    progress=self._town_progress, cancelled=self.cancelled,
+                                                    writing=self._writing),
                         "Making the map...")
         self.result = res
         s = QgsSettings()

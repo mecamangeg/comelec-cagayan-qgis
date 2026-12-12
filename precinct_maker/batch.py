@@ -9,10 +9,13 @@ whose files get their real names only when the town is whole and checked: Stop o
   planner(scan, code7, tc)            the dry run's W-N7 (inputs.check_town), by the same code as Make
   start_town(tc, out_dir, ...)        the wizard's "Make my town map": gpkg, qgz and start report in out_dir
   start_all(scan, prov, out_dir, ...) Start all (D25): one kit folder per town (kit.make_kit) and Start_report.csv
+  write_index(out_dir, made)          Kits_index.csv (1.4.0): every kit in out_dir, its kit ID, town, sources, counts
+                                      and findings; the provincial office finds a returned map's kit by it
 """
 import csv
 import datetime
 import gc
+import json
 import os
 import re
 import tempfile
@@ -32,6 +35,12 @@ COPY, POP, ROADS, VCS, DRAW, CHECK, SAVE = range(len(STEPS))
 REPORT_CSV = "Start_report.csv"
 REPORT_COLUMNS = ["Town", "PSGC", "Result", "Why", "Barangays", "Temporary territories", "Still to draw",
                   "Voting centers placed", "Voting centers to place", "Kit folder", "Seconds"]
+# the index of all kits (1.4.0, phase 4): one row per kit in the folder; the office finds a return's kit by its ID
+INDEX_CSV = "Kits_index.csv"           # returns.INDEX_CSV
+INDEX_COLUMNS = ["Kit ID", "Town", "PSGC", "Province", "Issued", "Kit folder", "Kit ZIP", "POP file", "POP date",
+                 "POP SHA-256", "Boundaries", "Roads", "Roads date", "Add-on version", "Barangays",
+                 "Precinct territories", "Drawn", "Temporary drafts", "Registered voters", "Findings"]
+FINDINGS_SHOWN = 8                     # an index row names this many of the dry run's findings, then "and N more"
 
 # DepEd's short forms, spelled out before a school's name is compared with the POP's voting center (section 4: a
 # voting center is placed only when exactly one school in its barangay has its name). Measured on the 29 Cagayan
@@ -257,8 +266,16 @@ def _prepare(tc, folder, project, qgz, run, district, vcs, info):
     headers, rows = inputs.town_rows(tc)
     info["pop"] = pop_import.import_pop(ws, tc.pop.path, tc.pop_mapping, rows=rows, headers=headers,
                                         brgy_code=lambda r: tc.row_brgy.get(r.get("_row")))
+    from . import quick
+    quick._record_file(ws, tc.pop.path)    # 1.4.0: the POP's file, fingerprint and date, as Import POP records them
     run.at(ROADS)
     info["roads"] = add_roads(ws, tc.roads) if tc.roads is not None else 0
+    if tc.roads is not None:               # 1.4.0: the kit's list of sources names the roads and their date
+        when = tc.roads.date or (datetime.date.fromtimestamp(tc.roads.mtime).isoformat() if tc.roads.mtime else "")
+        try:
+            workspace.write_meta(ws.gpkg, ROADS_SOURCE=tc.roads.name, ROADS_DATE=when)
+        except Exception:  # noqa: BLE001 - provenance only
+            pass   # nosec B110
     if vcs:
         run.at(VCS)
         info["placed"], info["to_place"] = place_voting_centers(ws, tc.schools)
@@ -483,6 +500,61 @@ def _write_report(out_dir, rows):
     return path
 
 
+def _findings_text(tc):
+    """The dry run's PLEASE CHECK and GOOD TO KNOW rows of a town, in one cell of the index."""
+    rows = [f"{LEVEL_WORDS.get(f.level, f.level)}: {f.text}" for f in tc.findings if f.level != "fix"]
+    more = len(rows) - FINDINGS_SHOWN
+    return " | ".join(rows[:FINDINGS_SHOWN]) + (f" | and {more} more" if more > 0 else "")
+
+
+def write_index(out_dir, made=None):
+    """Kits_index.csv in out_dir (1.4.0): one row per kit there (EO_Kit_<Town> folders, read from their map files:
+    kit ID, town, the day issued, the sources), with the counts and the dry run's findings Start all had when it made
+    the kit (`made`: {kit ID: {column: value}}), else those of the index as it was. A kit whose folder is gone keeps
+    its row while its ZIP is there. Rewritten whole after each town; returns its path."""
+    from .returns import _meta_of, read_index
+    made = made or {}
+    old = {r.get("Kit ID"): r for r in read_index(out_dir) if r.get("Kit ID")}
+    rows = []
+    for name in sorted(os.listdir(out_dir)):
+        full = os.path.join(out_dir, name)
+        if not name.startswith("EO_Kit_") or not os.path.isdir(full) or name.endswith(".part"):
+            continue
+        maps = [n for n in os.listdir(full) if n.endswith("_Precincts.gpkg")]
+        meta = _meta_of(os.path.join(full, maps[0])) if len(maps) == 1 else {}
+        kit_id = meta.get("KIT_ID") or ""
+        if not kit_id:
+            continue
+        try:
+            src = json.loads(meta.get("KIT_SOURCES") or "{}")
+        except ValueError:
+            src = {}
+        src = src if isinstance(src, dict) else {}
+        row = dict(old.get(kit_id) or {})
+        row.update({"Kit ID": kit_id, "Town": meta.get("CITY_MUN") or row.get("Town", ""),
+                    "PSGC": row.get("PSGC") or meta.get("CM_CODE") or "", "Province": meta.get("PROV") or "",
+                    "Issued": meta.get("KIT_VERSION") or "", "Kit folder": name,
+                    "Kit ZIP": name + ".zip" if os.path.isfile(full + ".zip") else "",
+                    "POP file": src.get("pop_file", ""), "POP date": src.get("pop_date", ""),
+                    "POP SHA-256": src.get("pop_sha256", ""), "Boundaries": src.get("boundaries", ""),
+                    "Roads": src.get("roads", ""), "Roads date": src.get("roads_date", ""),
+                    "Add-on version": src.get("addon_version", "")})
+        row.update(made.get(kit_id) or {})
+        rows.append({c: row.get(c, "") for c in INDEX_COLUMNS})
+    listed = {r["Kit ID"] for r in rows}
+    for kit_id, r in old.items():
+        if kit_id not in listed and r.get("Kit ZIP") and os.path.isfile(os.path.join(out_dir, r["Kit ZIP"])):
+            rows.append({c: r.get(c, "") for c in INDEX_COLUMNS})
+    rows.sort(key=lambda r: (r["Town"].upper(), r["Issued"], r["Kit ID"]))
+    path = os.path.join(out_dir, INDEX_CSV)
+    with open(path + ".part", "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.DictWriter(fh, INDEX_COLUMNS)
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(path + ".part", path)
+    return path
+
+
 def _first_fix(tc):
     f = next((f for f in tc.findings if f.level == "fix"), None)
     return f"FIX FIRST: {f.text}" if f else "FIX FIRST"
@@ -495,11 +567,13 @@ def start_all(scan, prov, out_dir, checks=None, progress=None, cancelled=None, d
     A town with a FIX FIRST row is skipped and named; a town whose kit is already there is skipped, so Start all again
     carries on after a Stop; a town that fails is listed with its reason and the others are still made. A town whose
     files changed since its check (checks: {code: TownCheck} of the dry run) is checked again first.
-    Start_report.csv in out_dir lists every town and is rewritten after each one.
+    Start_report.csv in out_dir lists every town and is rewritten after each one, and so is Kits_index.csv
+    (write_index: every kit in out_dir, with its kit ID, sources, counts and findings).
     codes: only these towns of the province (default: every town).
     probe: make_kit's online-basemap test (None: the atlas's; a test passes one that answers None).
     progress(i, n, town, text): i counts from 0. cancelled() -> True stops: the town being made leaves nothing, the
-    towns made before it stay. Returns {"towns": [row], "made", "skipped", "failed", "stopped", "report", "seconds"}."""
+    towns made before it stay. Returns {"towns": [row], "made", "skipped", "failed", "stopped", "report", "index",
+    "seconds"}."""
     t0 = time.time()
     day = day or datetime.date.today()
     towns = scan.towns_of(prov)
@@ -510,6 +584,7 @@ def start_all(scan, prov, out_dir, checks=None, progress=None, cancelled=None, d
     os.makedirs(out_dir, exist_ok=True)
     rows, stopped = [], False
     counts = {"made": 0, "skipped": 0, "failed": 0}
+    made = {}                    # {kit ID: the index's counts and findings} of the kits made now
 
     def row(t, result, why="", res=None, folder="", secs=0.0):
         res = res or {}
@@ -562,8 +637,13 @@ def start_all(scan, prov, out_dir, checks=None, progress=None, cancelled=None, d
                 raise StartError(f"The map file of {t.name} is still in use, so its kit cannot be made. Nothing of "
                                  "this town was saved.")
             pop_csv = _town_pop_csv(tc, work)
-            kit.make_kit(gpkg, pop_csv, folder, progress=(lambda text, pct: say(text)) if say else None,
-                         cancelled=cancelled, probe=probe, day=day)
+            rep_kit = kit.make_kit(gpkg, pop_csv, folder, progress=(lambda text, pct: say(text)) if say else None,
+                                   cancelled=cancelled, probe=probe, day=day)
+            c = rep_kit.counts
+            made[rep_kit.kit_id] = {"PSGC": t.code, "Barangays": c.get("barangays", ""),
+                                    "Precinct territories": c.get("mothers", ""), "Drawn": c.get("drawn", ""),
+                                    "Temporary drafts": c.get("drafts", ""), "Registered voters": c.get("voters", ""),
+                                    "Findings": _findings_text(tc)}
             counts["made"] += 1
             rows.append(row(t, "Made", "", res, folder, time.time() - t1))
         except (StartStopped, kit.KitStopped):
@@ -586,5 +666,8 @@ def start_all(scan, prov, out_dir, checks=None, progress=None, cancelled=None, d
             ws = project = None
             kit._remove(work)
         _write_report(out_dir, rows)
+        write_index(out_dir, made)
     report = _write_report(out_dir, rows)
-    return {"towns": rows, **counts, "stopped": stopped, "report": report, "seconds": round(time.time() - t0, 1)}
+    index = write_index(out_dir, made)
+    return {"towns": rows, **counts, "stopped": stopped, "report": report, "index": index,
+            "seconds": round(time.time() - t0, 1)}

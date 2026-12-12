@@ -11,6 +11,7 @@ The levels are written out in words (never by colour alone): FIX FIRST (a wrong 
 PLEASE CHECK (usable, but a person should look), GOOD TO KNOW (nothing to do).
 """
 import csv
+import datetime
 import difflib
 import io
 import os
@@ -100,12 +101,18 @@ def _read_csv(path):
             continue
     if text is None:
         raise ValueError("Cannot read the CSV file's text encoding")
-    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    nonblank = [ln for ln in text.splitlines() if ln.strip()]
+    titles = _title_lines(nonblank)                 # "Project of Precincts ... as of 2 July 2026" above the header
+    first = nonblank[len(titles)] if len(nonblank) > len(titles) else ""
     delim = max(",;\t|", key=lambda d: (first.count(d), d == ","))   # the separator the header line uses
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
-    headers, rows, blank, hint = None, [], 0, False
+    headers, rows, blank, hint, skip = None, [], 0, False, len(titles)
     for cells in reader:
         if headers is None:
+            if skip:
+                if any(c.strip() for c in cells):
+                    skip -= 1
+                continue
             if cells:
                 headers = [c.strip() for c in cells]
             continue
@@ -120,25 +127,239 @@ def _read_csv(path):
     if len(headers or []) == 1 and (hint or any(d in first for d in ";\t|")):
         hint = True
     return headers or [], rows, {"encoding": _ENC_NAMES.get(enc, enc), "delimiter": delim, "blank_lines": blank,
-                                 "single_column_hint": hint}
+                                 "single_column_hint": hint, "titles": titles}
+
+
+def _header_score(cells):
+    """How much a line reads as a POP header: a precinct column counts 2, voters 1, a barangay or PSGC 1."""
+    m = guess_mapping([c for c in cells if c])
+    return ("precinct" in m) * 2 + ("voters" in m) + ("barangay" in m or "psgc" in m)
+
+
+def _title_lines(lines):
+    """The title lines above a CSV's header (1.4.0): _title_count's, of the file's lines."""
+    table = []
+    for ln in lines[:20]:
+        d = max(",;\t|", key=lambda c: (ln.count(c), c == ","))
+        table.append([c.strip() for c in next(csv.reader([ln], delimiter=d), [])])
+    return list(lines[:_title_count(table)])
+
+
+def _title_count(table):
+    """How many title lines are above the header of a CSV or a spreadsheet (`table`: its first lines, as cells): lines
+    with at most two filled cells ("Project of Precincts", "POP report date:,02-Jul-26 10:03 AM"), followed by a line
+    that reads as a POP header. 0 when the first line is the header, or when no such header follows (then the first
+    line is the header, as before)."""
+    for i, cells in enumerate(table[:20]):
+        if _header_score(cells) >= 3:
+            return i
+        if sum(1 for c in cells if c) > 2:
+            return 0
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------- the POP's date (1.4.0)
+# The PES's decision of 11 December 2026 (3a): every map shows the date of the POP it was made from, when the file
+# states it. A date that is not clear is "not stated": the map never prints a guess.
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December")
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_YMD = re.compile(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)")   # "2026-07-02T10:03:00" too
+_DMY_NAME = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[-\s]+" + _MON + r"[-\s,]+(\d{4}|\d{2})\b", re.I)
+_MDY_NAME = re.compile(r"\b" + _MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", re.I)
+_NUMERIC = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b")
+DATE_WORDS = re.compile(r"DATE|AS OF|GENERATED|PRINTED|REPORT", re.I)
+# COMELEC's own heading names the election the POP is for ("NOVEMBER 02, 2026 BARANGAY AND SANGGUNIANG KABATAAN
+# ELECTIONS"): election day, never the POP's date
+ELECTION_WORDS = re.compile(r"ELECTION|HALALAN|PLEBISCITE|REFERENDUM|(?<![A-Z])(?:B?SKE|NLE)(?![A-Z])", re.I)
+# an office's name is no election: "Commission on Elections", "Office of the Election Officer". Only "Election", and on
+# one line: "... KABATAAN ELECTIONS / OFFICE OF THE ELECTION OFFICER" still names an election
+OFFICE_NAMES = re.compile(r"COMMISSION\s+ON\s+ELECTIONS?|\bELECTION[ \t]+(?:OFFICERS?|OFFICES?|SUPERVISORS?|DIRECTORS?"
+                          r"|ASSISTANTS?|AND[ \t]+BARANGAY[ \t]+AFFAIRS)\b", re.I)
+# election day on a line of its own, with no word that says so, is known by its date
+ELECTION_DAYS = {"2023-10-30", "2025-05-12", "2026-11-02", "2028-05-08"}
+
+
+def _names_election(text):
+    return bool(ELECTION_WORDS.search(OFFICE_NAMES.sub(" ", text)))
+
+
+def _iso(y, m, d):
+    y = int(y)
+    y = 2000 + y if y < 100 else y
+    try:
+        day = datetime.date(y, int(m), int(d))
+    except ValueError:
+        return None
+    return day.isoformat() if 2000 <= y <= 2100 else None
+
+
+def _dates_in(text):
+    """The dates written in `text`, each as the ISO dates it can be read as: one, or two for a numeric date that could
+    be day/month or month/day."""
+    t = str(text or "")
+    out = [_iso(*m.groups()) for m in _YMD.finditer(t)]
+    out += [_iso(m.group(3), MONTHS.index(next(x for x in MONTHS if x.lower().startswith(m.group(2).lower()))) + 1,
+                 m.group(1)) for m in _DMY_NAME.finditer(t)]
+    out += [_iso(m.group(3), MONTHS.index(next(x for x in MONTHS if x.lower().startswith(m.group(1).lower()))) + 1,
+                 m.group(2)) for m in _MDY_NAME.finditer(t)]
+    for m in _NUMERIC.finditer(t):
+        if any(m.start() >= n.start() and m.end() <= n.end() for n in _YMD.finditer(t)):
+            continue
+        a, b, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        if a == b or (a > 12) != (b > 12):
+            out.append(_iso(y, b, a) if a > 12 else _iso(y, a, b))
+        else:
+            out.append((_iso(y, a, b), _iso(y, b, a)))   # 07/02/2026: 7 February or 2 July; never guessed
+    out = [d if isinstance(d, tuple) else (d,) for d in out]
+    return [d for d in out if all(d)]
+
+
+def _one_date(found):
+    """The one date `found` (_dates_in) gives: one clear date, and no other date that cannot be read as the same day.
+    None otherwise: a date that could be read two ways is never left out to keep another."""
+    clear = {d[0] for d in found if len(d) == 1}
+    return next(iter(clear)) if len(clear) == 1 and all(clear & set(d) for d in found) else None
+
+
+def parse_date(text):
+    """The one date written in `text` as YYYY-MM-DD ("02-Jul-26 10:03 AM", "July 2, 2026", "2 July 2026",
+    "2026-07-02", "13/07/2026"); None when there is none, when it could be read two ways (07/02/2026), or when the
+    text has two different dates."""
+    return _one_date(_dates_in(text))
+
+
+def date_words(iso):
+    """'2026-07-02' -> '2 July 2026' (month names in English whatever the computer's language)."""
+    try:
+        y, m, d = (int(x) for x in str(iso).split("-"))
+        return f"{d} {MONTHS[m - 1]} {y}"
+    except (ValueError, IndexError):
+        return ""
+
+
+def _line_dates(line):
+    """_dates_in a title line, without election day. One that could also be another day stays where the line names a
+    date (DATE, AS OF ...): it may be the POP's, and is then never left out to keep another (_one_date)."""
+    named = DATE_WORDS.search(line)
+    return [d for d in _dates_in(line) if not (ELECTION_DAYS & set(d) and (len(d) == 1 or not named))]
+
+
+def _date_from_lines(lines):
+    """(date, line) from title lines: lines naming a date (DATE, AS OF, REPORT ...) first; one clear date only. A line
+    that names an election gives none (_names_election), unless it says AS OF, and when there is one, a date on a line of
+    its own may be election day too: only a line naming a date counts then. A known election day is never the POP's."""
+    election = any(_names_election(ln) for ln in lines)
+    lines = [ln for ln in lines if not _names_election(ln) or re.search(r"\bAS OF\b", ln, re.I)]
+    for pick in (lambda ln: DATE_WORDS.search(ln),) + (() if election else (lambda ln: True,)):
+        cand = [ln for ln in lines if pick(ln) and _line_dates(ln)]
+        if cand:
+            return _one_date([d for ln in cand for d in _line_dates(ln)]), cand[0].strip().strip(",;")
+    return None, ""
+
+
+def _names_date(header):
+    """Is this a column of dates (DATE in its name), and not of election days?"""
+    return bool(re.search(r"(?<![A-Z])DATE", header.upper())) and not _names_election(header)
+
+
+def _index_is_of(row, headers, rows):
+    """Is an index row about this very file? Its precinct and voter totals, where it gives them, must be the file's: a
+    corrected POP put in the folder under the same name must not take the earlier one's date."""
+    def total(*words):
+        col = next((h for h in row if h and all(w in h.lower() for w in words)), None)
+        return parse_int(row.get(col)) if col else None
+    voters = guess_mapping(headers).get("voters")
+    precincts, people = total("established", "precinct"), total("registered", "voter")
+    return (precincts is None or precincts == len(rows)) and \
+        (people is None or voters is None or people == sum(_int(r.get(voters)) for r in rows))
+
+
+def _index_date(path, headers=(), rows=()):
+    """(date, text) from an index beside the POP file (_index.csv with a File column and a DATE column, as the
+    province's POP folder has: cagayan-precinct/pop/_index.csv), or (None, ""). An index that counts other precincts
+    or voters than the file's (_index_is_of) is about another POP of that name: not used."""
+    idx = os.path.join(os.path.dirname(os.path.abspath(path)), "_index.csv")
+    if os.path.basename(path).lower() == "_index.csv" or not os.path.isfile(idx):
+        return None, ""
+    try:
+        with open(idx, encoding="utf-8-sig", newline="") as fh:
+            rdr = csv.DictReader(fh)
+            heads = rdr.fieldnames or []
+            fcol = next((h for h in heads if h.strip().lower() == "file"), None)
+            dcol = next((h for h in heads if _names_date(h)), None)
+            if not fcol or not dcol:
+                return None, ""
+            for r in rdr:
+                if (r.get(fcol) or "").strip().lower() == os.path.basename(path).lower():
+                    if rows and not _index_is_of(r, headers, rows):
+                        return None, ""
+                    text = (r.get(dcol) or "").strip()
+                    return parse_date(text), text
+    except (OSError, UnicodeDecodeError, csv.Error):
+        pass
+    return None, ""
+
+
+def pop_date(path, headers=None, rows=None, info=None):
+    """The POP's report date (1.4.0, decision 3a): {"date": "2026-07-02" or None, "text": as written, "where": where it
+    was read ("" when nowhere)}. Read from, in order:
+    - a column with DATE in its name (POP or REPORT in the name first): every filled cell must give the same date;
+    - the title lines above the header (never the day of the election the POP is for);
+    - an index beside the file (_index.csv: File and a DATE column), when its totals are the file's.
+    "date" is None when the file does not state it, or states it unclearly: the map then says "not stated"."""
+    if headers is None or rows is None or info is None:
+        try:
+            headers, rows, info = read_file(path)
+        except Exception:  # noqa: BLE001 - no date is not an error
+            headers, rows, info = [], [], {}
+    cols = [h for h in headers if _names_date(h)]
+    cols.sort(key=lambda h: not re.search(r"POP|REPORT", h.upper()))
+    for h in cols:
+        texts = [str(r.get(h) or "").strip() for r in rows if str(r.get(h) or "").strip()]
+        if not texts:
+            continue
+        dates = {parse_date(t) for t in texts}
+        date = next(iter(dates)) if len(dates) == 1 else None
+        return {"date": date, "text": texts[0], "where": f"column {h}"}
+    date, text = _date_from_lines((info or {}).get("titles") or [])
+    if text:
+        return {"date": date, "text": text, "where": "title line"}
+    date, text = _index_date(path, headers, rows)
+    if text:
+        return {"date": date, "text": text, "where": "_index.csv"}
+    return {"date": None, "text": "", "where": ""}
+
+
+def _cell_text(v):
+    """A spreadsheet cell as text. A date cell as 2026-07-02 (10:03 after it when it has a time), never as Python
+    writes QGIS's own date (PyQt6.QtCore.QDateTime(...))."""
+    if v is None or str(v) == "NULL":
+        return ""
+    if hasattr(v, "toPyDateTime"):                       # QDateTime (Qt 5 and Qt 6)
+        return v.toString("yyyy-MM-dd" if v.time().msecsSinceStartOfDay() == 0 else "yyyy-MM-dd HH:mm")
+    if hasattr(v, "toPyDate"):                           # QDate
+        return v.toString("yyyy-MM-dd")
+    if hasattr(v, "toPyTime"):                           # QTime
+        return v.toString("HH:mm")
+    return str(v).strip()
 
 
 def _read_sheet(path):
     """First sheet of an XLSX / XLS / ODS. The first line is always the header (HEADERS=FORCE): without it an
-    all-text sheet is read as Field1, Field2... with the header as a data row."""
+    all-text sheet is read as Field1, Field2... with the header as a data row. Title lines above the header are
+    skipped, as in a CSV (_title_count); the cells GDAL names itself (Field2) are blank ones there."""
     try:
         from qgis.core import QgsApplication, QgsVectorLayer   # lazy: the rest of this module needs no QGIS
         have_qgis = QgsApplication.instance() is not None
     except ImportError:
         have_qgis = False
-    headers, feats = None, []
     if have_qgis:
         lyr = QgsVectorLayer(path + "|option:HEADERS=FORCE", "pop", "ogr")
         if not lyr.isValid():
             raise ValueError("Cannot open the spreadsheet")
-        headers = [f.name() for f in lyr.fields()]
-        feats = [{h: ("" if f[h] is None or str(f[h]) == "NULL" else str(f[h]).strip()) for h in headers}
-                 for f in lyr.getFeatures()]
+        headers = [f.name().strip() for f in lyr.fields()]
+        lines = [[_cell_text(v) for v in f.attributes()] for f in lyr.getFeatures()]
     else:
         try:
             from osgeo import gdal
@@ -152,16 +373,22 @@ def _read_sheet(path):
         if ds is None or ds.GetLayerCount() == 0:
             raise ValueError("Cannot open the spreadsheet")
         lay = ds.GetLayer(0)
-        headers = [lay.GetLayerDefn().GetFieldDefn(i).GetName() for i in range(lay.GetLayerDefn().GetFieldCount())]
-        for f in lay:
-            feats.append({h: ("" if f.GetField(i) is None else str(f.GetField(i)).strip())
-                          for i, h in enumerate(headers)})
+        headers = [lay.GetLayerDefn().GetFieldDefn(i).GetName().strip()
+                   for i in range(lay.GetLayerDefn().GetFieldCount())]
+        lines = [[_cell_text(f.GetField(i)) for i in range(len(headers))] for f in lay]
+    top = ["" if h == f"Field{i + 1}" else h for i, h in enumerate(headers)]
+    n = _title_count([top] + lines[:19])
+    titles = []
+    if n:
+        titles = [t for t in (",".join(c for c in cells if c) for cells in [top] + lines[:n - 1]) if t]
+        headers = [c or f"Field{i + 1}" for i, c in enumerate(lines[n - 1])]
     rows = []
-    for i, r in enumerate(feats):
-        r["_row"], r["_cells"] = i + 2, len(headers)
+    for i, cells in enumerate(lines[n:]):
+        r = dict(zip(headers, cells))
+        r["_row"], r["_cells"] = n + i + 2, len(headers)
         rows.append(r)
-    return [h.strip() for h in headers], rows, {"encoding": None, "delimiter": None, "blank_lines": 0,
-                                                "single_column_hint": False}
+    return headers, rows, {"encoding": None, "delimiter": None, "blank_lines": 0, "single_column_hint": False,
+                           "titles": titles}
 
 
 def read_file(path):
@@ -209,10 +436,9 @@ def normalize_brgy(text):
 
 
 def _int(text):
-    try:
-        return int(float(str(text).replace(",", "")))
-    except (TypeError, ValueError):
-        return 0
+    """The whole number in a cell, read as parse_int reads it; 0 when there is none ("12,5", "-3" and "90.5" too: no
+    other number is made of them)."""
+    return parse_int(text) or 0
 
 
 _INT_RE = re.compile(r"^(\d+|\d{1,3}(,\d{3})+)(\.0+)?$")
@@ -378,6 +604,7 @@ def check_rows(headers, rows, mapping, ws_info=None, info=None):
     cols = {k: mapping.get(k) for k in FIELDS if mapping.get(k) in headers}
     pcol, bcol, scol, vcol_, ccol, cvc = (cols.get(k) for k in ("precinct", "barangay", "psgc", "voters",
                                                                 "cluster", "vc"))
+    sexes = [(k, cols[k]) for k in ("male", "female") if k in cols]
     totals = {"rows": 0, "voters": 0, "est_rows": 0, "est_voters": 0, "mother_rows": 0, "app_rows": 0,
               "app_voters": 0, "ipski_rows": 0, "barangays": 0, "voters_without_app": 0, "blank_rows": 0}
 
@@ -477,6 +704,11 @@ def check_rows(headers, rows, mapping, ws_info=None, info=None):
             totals["app_rows"] += 1
             totals["app_voters"] += voters or 0
             continue
+        for k, col in sexes:   # blank is allowed; anything else that is not a whole number counts as 0
+            sex = r.get(col, "")
+            if sex.strip() and parse_int(sex) is None:
+                add("POP-L3", f"{label[k]} is {_quote(sex, col)} on {prc}: not a whole number, so it counts as 0.",
+                    "Type the number, or leave the cell blank.", [n], bname, prc, bkey)
         totals["est_rows"] += 1
         totals["est_voters"] += voters or 0
         if prc.endswith("A"):

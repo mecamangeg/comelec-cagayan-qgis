@@ -34,11 +34,21 @@ its fields follow the COMELEC manual, and the kits' forms depend on them.
   followed(ws, sid) -> held          what an Undo step's update did to final precincts (read from its saved copy)
   log(ws) -> [row]                   the unlocks, newest first
   sync(ws)                           the project variable the label expression reads (" (final)"), and the label
+
+Territory stages (1.4.0): precinct_stages, one row per step a territory reached: PRC_NO, BRGY_KEY, BRGY, STAGE, REASON,
+DAY, WHO (a title, never a person's name), SHAPE_FP, NOTE. The newest row of a precinct is its stage. "Territory
+checked" holds while the precinct's number, POP values and shape stay as they were (SHAPE_FP): a later edit or a POP
+update clears it. A final (locked) precinct's stage is Final, read from the locks, which stay the record of finality.
+  shape_fp(f) -> text                 what a check holds to, hashed
+  stages(ws) -> {prc: stage}          each precinct's stage now ("current" False: changed since)
+  set_stage(ws, prc, stage, reason, note="")   a new stage row (Territory checked needs one of REASONS)
+  add_stages(ws) -> bool              the upgrade: the table, with the locks and "Checked on the ground" remarks read in
 """
 import datetime
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import urllib.request
 
@@ -111,7 +121,9 @@ def message(numbers, doing="change"):
 # One open of the GeoPackage per read (both tables) and per change (both tables): opening it is most of the time taken.
 # Reads go straight to SQLite, read-only (about 1 ms; GDAL takes about 10 ms to open a GeoPackage, and every command
 # read as the EO types checks the locks); changes go through OGR, which registers the tables in the GeoPackage.
-TABLES = {TABLE: FIELDS, LOG: LOG_FIELDS}
+STAGES = "precinct_stages"
+STAGE_FIELDS = ("PRC_NO", "BRGY_KEY", "BRGY", "STAGE", "REASON", "DAY", "WHO", "SHAPE_FP", "NOTE")
+TABLES = {TABLE: FIELDS, LOG: LOG_FIELDS, STAGES: STAGE_FIELDS}
 
 
 def _load(gpkg):
@@ -123,11 +135,11 @@ def _load(gpkg):
         con = sqlite3.connect("file:" + urllib.request.pathname2url(os.path.abspath(gpkg)) + "?mode=ro", uri=True,
                               timeout=5)
         try:
-            have = {r[0] for r in con.execute("select name from sqlite_master where type = 'table' and name in (?, ?)",
-                                              (TABLE, LOG))}
+            have = {r[0] for r in con.execute("select name from sqlite_master where type = 'table' and name in "   # nosec B608
+                                              f"({', '.join('?' * len(TABLES))})", tuple(TABLES))}
             for table, fields in TABLES.items():
                 if table in have:
-                    cur = con.execute(f'select * from "{table}"')
+                    cur = con.execute(f'select * from "{table}"')   # nosec B608 - a fixed name
                     names = [c[0] for c in cur.description]
                     for r in cur:
                         rec = dict(zip(names, r))
@@ -514,3 +526,131 @@ def sync(ws, project=None, value=None):
         if styles.show_final(lyr) or changed_:
             lyr.triggerRepaint()
     return value
+
+
+# ------------------------------------------------------------------------------------------ territory stages (1.4.0)
+CHECKED = "Territory checked"
+REVIEWED = "EO reviewed"               # a territory check, once sent back (returns.make_return)
+FINAL = "Final"
+# why the EO calls a territory checked (plan, step 3 Review): the words are stored as they are
+REASONS = ("matches records", "adjusted", "provisional", "referred to the province")
+GROUND = "checked on the ground"       # the reason of Checked on the ground (finetune.mark_checked) and its old remarks
+STAGE_POP_FIELDS = ("PRC_NO", "TOT_RV", "SPIN_OFFS", "CP_NO", "VC_NAME")
+
+
+def shape_fp(f):
+    """What a territory check holds to: the precinct's number, its POP values and its shape (9 decimals, as Undo's
+    signature reads shapes), hashed. Another shape, number or POP value gives another fingerprint."""
+    names = f.fields().names()
+    vals = [_txt(f[k]) if k in names else "" for k in STAGE_POP_FIELDS]
+    wkt = f.geometry().asWkt(9) if f.hasGeometry() else ""
+    return hashlib.sha1(json.dumps([vals, wkt]).encode(), usedforsecurity=False).hexdigest()
+
+
+def who():
+    """The title a stage row records: never a person's name. EO mode: the Election Officer; full mode: the office the
+    key file names, else "Provincial office"."""
+    from . import eo_mode
+    if not eo_mode.is_full():
+        return "Election Officer"
+    key = eo_mode.installed_key() or {}
+    return key.get("office") or "Provincial office"
+
+
+def stages(ws):
+    """{number: {"stage", "reason", "day", "who", "note", "current"}}: each precinct's newest stage. current is False
+    when its number, POP values or shape changed since (a check that no longer holds); a precinct no longer on the map
+    is left out. A final (locked) precinct: stage Final, current. Unsaved edits count."""
+    rows = _load(ws.gpkg)
+    feats = {}
+    for f in ws.precincts.getFeatures():
+        feats.setdefault(_no(f), f)
+    out = {}
+    for r in sorted(rows[STAGES], key=lambda r: r["id"] or 0):     # in the order written: the newest wins
+        no = r["PRC_NO"].upper()
+        f = feats.get(no)
+        if f is None:
+            continue
+        out[no] = {"stage": r["STAGE"], "reason": r["REASON"], "day": r["DAY"], "who": r["WHO"], "note": r["NOTE"],
+                   "current": shape_fp(f) == r["SHAPE_FP"]}
+    for r in rows[TABLE]:
+        no = r["PRC_NO"].upper()
+        if no in feats:
+            out[no] = {"stage": FINAL, "reason": "locked as final", "day": r["LOCKED_AT"][:10], "who": "",
+                       "note": r["NOTE"], "current": True}
+    return out
+
+
+def set_stage(ws, prc, stage=CHECKED, reason="", note="", day=None):
+    """Record that precinct `prc` (number or feature) reached `stage`, as it is now (unsaved edits count). Territory
+    checked needs one of REASONS (or GROUND). Returns the row."""
+    row = stage_row(ws, prc, stage, reason, note, day)
+    add_stage_rows(ws.gpkg, [row])
+    return row
+
+
+def add_stage_rows(gpkg, rows, **meta):
+    """Write stage rows (stage_row) into a map file, each gets its "id", and with them rows of its information table
+    (`meta`: Send back's time): all of it, or nothing."""
+    from . import workspace as W
+    with _Edit(gpkg) as e:
+        e.ds.StartTransaction()
+        try:
+            for row in rows:
+                row["id"] = e.add(STAGES, row)
+            if meta:
+                W.set_meta(e.ds, **meta)
+            e.ds.CommitTransaction()
+        except Exception:
+            e.ds.RollbackTransaction()
+            raise
+
+
+def stage_row(ws, prc, stage=CHECKED, reason="", note="", day=None):
+    """set_stage's row, not written yet."""
+    no = _no(prc)
+    feats = [prc] if isinstance(prc, QgsFeature) else _feats(ws, no)
+    if not feats:
+        raise ValueError(f"No precinct {no} in this workspace")
+    reason = _txt(reason)
+    if stage == CHECKED and reason not in REASONS + (GROUND,):
+        raise ValueError(f"Choose why {no} is checked: {', '.join(REASONS)}")
+    f = feats[0]
+    return {"PRC_NO": no, "BRGY_KEY": P.brgy_key(f), "BRGY": _txt(f["BRGY"]), "STAGE": stage, "REASON": reason,
+            "DAY": day or f"{datetime.date.today():%Y-%m-%d}", "WHO": who(), "SHAPE_FP": shape_fp(f),
+            "NOTE": _txt(note)}
+
+
+GROUND_DAY = re.compile(r"^Checked on the ground (\d{4}-\d{2}-\d{2})")
+
+
+def add_stages(ws):
+    """The map-file upgrade of 1.4.0 (workspace.upgrade): the precinct_stages table, when the file has none, with what
+    the file already says: each lock as Final (day locked) and each "Checked on the ground YYYY-MM-DD" remark as
+    Territory checked (reason checked on the ground, that day). The locks and the remarks stay where they are. Returns
+    True when the table was made."""
+    if not ws.gpkg or not os.path.exists(ws.gpkg) or STAGES in _tables(ws.gpkg):
+        return False
+    rows = _load(ws.gpkg)
+    out = []
+    for f in ws.precincts.dataProvider().getFeatures():     # as saved: the fingerprint is of the file
+        m = GROUND_DAY.match(_txt(f["REMARKS"])) if "REMARKS" in f.fields().names() else None
+        if m and _no(f):
+            out.append({"PRC_NO": _no(f), "BRGY_KEY": P.brgy_key(f), "BRGY": _txt(f["BRGY"]), "STAGE": CHECKED,
+                        "REASON": GROUND, "DAY": m.group(1), "WHO": "", "SHAPE_FP": shape_fp(f), "NOTE": ""})
+    for r in rows[TABLE]:
+        out.append({"PRC_NO": r["PRC_NO"].upper(), "BRGY_KEY": r["BRGY_KEY"], "BRGY": r["BRGY"], "STAGE": FINAL,
+                    "REASON": "locked as final", "DAY": r["LOCKED_AT"][:10], "WHO": "", "SHAPE_FP": "",
+                    "NOTE": r["NOTE"]})
+    with _Edit(ws.gpkg) as e:
+        for row in out:
+            e.add(STAGES, row)
+    return True
+
+
+def _tables(gpkg):
+    ds = gdal.OpenEx(gpkg, gdal.OF_VECTOR | gdal.OF_READONLY)
+    try:
+        return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
+    finally:
+        ds = None

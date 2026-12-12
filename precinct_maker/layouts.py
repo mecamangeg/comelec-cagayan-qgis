@@ -14,8 +14,9 @@
 """
 import os
 
-from qgis.core import (QgsApplication, QgsFillSymbol, QgsLayoutExporter, QgsLayoutFrame, QgsLayoutItemAttributeTable,
-                       QgsLayoutItemLabel, QgsLayoutItemLegend, QgsLayoutItemMap, QgsLayoutItemPage,
+from qgis.core import (QgsApplication, QgsExpression, QgsFillSymbol, QgsLayoutExporter, QgsLayoutFrame,
+                       QgsLayoutItemAttributeTable, QgsLayoutItemLabel, QgsLayoutItemLegend, QgsLayoutItemMap,
+                       QgsLayoutItemPage,
                        QgsLayoutItemPicture, QgsLayoutItemScaleBar, QgsLayoutMeasurement, QgsLayoutMultiFrame,
                        QgsLayoutPoint, QgsLayoutSize, QgsLayoutTable, QgsLayoutTableColumn, QgsMapLayerStyle,
                        QgsPrintLayout, QgsProject, QgsRectangle, QgsRenderContext, QgsRuleBasedRenderer, Qgis)
@@ -212,7 +213,7 @@ def _legend(layout, map_item, layers, x, y, w, h, title="LEGEND", font=8, column
         for st in (QgsLegendStyle.Style.Subgroup, QgsLegendStyle.Style.SymbolLabel):
             leg.rstyle(st).setTextFormat(text_format(font))
     except Exception:  # noqa: BLE001 - legend styling API differs between versions
-        pass
+        pass   # nosec B110
     leg.setResizeToContents(False)
     layout.addLayoutItem(leg)
     _move(leg, x, y, w, h)
@@ -352,10 +353,102 @@ def _signatures(layout, s, x, y, w, scale, font=8):
     _label(layout, noted, x + half, y, half - 2, 24 * scale, font * scale)
 
 
-def _footnote(s, legal):
+def _meta(ws):
+    from . import workspace
+    try:
+        return workspace.read_meta(ws.gpkg) if ws is not None else {}
+    except Exception:  # noqa: BLE001 - a footnote never stops a map
+        return {}
+
+
+WAITING_EACH = 3                       # up to this many waiting barangays are named with a line each
+WAITING_ROOM = 280                     # more: this many characters of names, so the footnote's last lines still print
+
+
+def _waiting_lines(waiting):
+    """The barangays that wait for a corrected POP ({key: pop_import's record}), for the whole town's line: one each
+    while they are few; else together, by the POP they keep ('15 barangays keep the POP of 1 May 2026 and wait for a
+    corrected POP: Alinunu, Bagu ...')."""
+    from . import pop_check
+    rows = sorted(waiting.values(), key=lambda w: w["brgy"])
+    if len(rows) <= WAITING_EACH:
+        return [waiting_line(w) for w in rows]
+    by_date, out, room = {}, [], WAITING_ROOM
+    for w in rows:
+        by_date.setdefault(w.get("pop_date") or "", []).append(w["brgy"])
+    for day, names in sorted(by_date.items()):
+        shown = []
+        for name in names:
+            room -= len(name) + 2
+            if room < 0:
+                break
+            shown.append(name)
+        left = len(names) - len(shown)
+        date = pop_check.date_words(day)
+        one = len(names) == 1
+        out.append(f"{len(names)} barangay{'' if one else 's'} keep{'s' if one else ''} "
+                   + (f"the POP of {date}" if date else "an earlier POP, date not stated,")
+                   + f" and wait{'s' if one else ''} for a corrected POP"
+                   + (f": {', '.join(shown)}" + (f" and {left} more" if left else "") if shown else ""))
+    return out
+
+
+def pop_line(ws, key=None):
+    """The POP the map was made from (1.4.0, decision 3a): 'POP of 2 July 2026 (POP_Abulug.csv)', or 'POP date not
+    stated in the file (POP_Abulug.csv, imported 5 December 2026)'; '' when no POP file is recorded.
+    Mixed POP (phase 2): the barangays that wait for a corrected POP follow, each with its own POP ('Linao East: POP of
+    1 May 2026, waits for a corrected POP'), or together when they are many (_waiting_lines). key: one barangay's page:
+    its own line when it waits, else the town's."""
+    from . import pop_check, pop_import
+    meta = _meta(ws)
+    name = (meta.get("pop_file") or "").strip()
+    if not name:
+        return ""
+    date = pop_check.date_words(meta.get("pop_date") or "")
+    if date:
+        line = f"POP of {date} ({name})"
+    else:
+        loaded = pop_check.date_words((meta.get("pop_loaded_at") or "")[:10])
+        line = f"POP date not stated in the file ({name}" + (f", imported {loaded})" if loaded else ")")
+    waiting = pop_import.waiting_of(meta)
+    if key is not None:
+        return waiting_line(waiting[key]) if key in waiting else line
+    return "; ".join([line] + _waiting_lines(waiting))
+
+
+def waiting_line(w):
+    """One barangay that waits for a corrected POP, as the maps name its POP."""
+    from . import pop_check
+    date = pop_check.date_words(w.get("pop_date") or "")
+    return f"{w['brgy']}: " + (f"POP of {date}" if date else "earlier POP, date not stated") + \
+        ", waits for a corrected POP"
+
+
+# the key a page's barangay is known by (precincts.brgy_key): its PSGC code, else its name; atlas pages of barangays
+# and of precincts both have the two fields
+PAGE_KEY = ("coalesce(nullif(trim(to_string(attribute(@atlas_feature, 'BRGY_CODE'))), ''), "
+            "trim(to_string(attribute(@atlas_feature, 'BRGY'))))")
+
+
+def _pop_text(ws, per_page=False):
+    """The POP part of the Data sources line. On the pages of an atlas (per_page), with barangays that wait for a
+    corrected POP, an expression: each page names its own barangay's POP, the others the town's."""
+    from . import pop_import
+    line = pop_line(ws)
+    waiting = pop_import.waiting_of(_meta(ws)) if per_page and line else {}
+    if not waiting:
+        return _esc(line)
+    town = pop_line(ws, key="")           # a page of a barangay that does not wait: the town's POP only
+    pairs = ", ".join(f"{QgsExpression.quotedString(k)}, {QgsExpression.quotedString(waiting_line(w))}"
+                      for k, w in sorted(waiting.items()))
+    return f"[% coalesce(map_get(map({pairs}), {PAGE_KEY}), {QgsExpression.quotedString(town)}) %]"
+
+
+def _footnote(s, legal, ws=None, per_page=False):
     src = s.get("data_sources") or "Barangay boundaries: PSA/NAMRIA (COD-AB); imagery: Google; precincts: COMELEC"
+    pop = _pop_text(ws, per_page)
     addr = s.get("office_address") or ""
-    return (f"{_esc(addr)}\nData sources: {_esc(src)}\n{legal}\n"
+    return (f"{_esc(addr)}\nData sources: {_esc(src)}{'; ' + pop if pop else ''}\n{legal}\n"
             "Precinct territories are for the assignment of voters only and do not settle political or "
             "administrative boundaries. Generated [%format_date(now(), 'MMMM d, yyyy')%] with COMELEC Cagayan QGIS.")
 
@@ -497,7 +590,8 @@ def barangay_layout(ws, s, project=None, measure=False):
         _shown_when(under_head, long_)
         fy = H - mgn - foot_h
         _signatures(lay, s, rx, fy, right_w, k)
-        _label(lay, _footnote(s, "Prepared pursuant to Sec. 4, R.A. No. 8189 and Sec. 151, B.P. Blg. 881."),
+        _label(lay, _footnote(s, "Prepared pursuant to Sec. 4, R.A. No. 8189 and Sec. 151, B.P. Blg. 881.", ws,
+                              per_page=True),
                rx, fy + 25 * k, right_w, foot_h - 25 * k, 6 * k, color="#333333")
 
     atlas = lay.atlas()
@@ -802,7 +896,9 @@ def brgymap_layout(ws, s, project=None):
     _label(lay, prep, tx, y, rx + right_w - tx, 27 * k, 10 * k)
     src = s.get("data_sources") or ("Barangay boundaries: PSA/NAMRIA (COD-AB); roads: OpenStreetMap contributors; "
                                     "voting centers: COMELEC" + ("; imagery: Google" if base else ""))
-    _label(lay, f"Data sources: {_esc(src)}\n\nDisclaimer: this map shows the barangays, roads and voting centers "
+    pop = _pop_text(ws, per_page=True)     # 1.4.0: the voting centers' POP and its date (each page's own)
+    _label(lay, f"Data sources: {_esc(src)}{'; ' + pop if pop else ''}\n\n"
+                "Disclaimer: this map shows the barangays, roads and voting centers "
                 "for election purposes only. Its boundaries do not settle political or administrative boundaries.\n"
                 "Generated [%format_date(now(), 'MMMM d, yyyy')%] with COMELEC Cagayan QGIS.",
            rx, y + 29 * k, right_w, info_h - 29 * k, 8 * k, color="#333333")
@@ -866,7 +962,8 @@ def precinct_layout(ws, s, project=None):
     _label(lay, info, mgn + 2 * k, info_y + 1.5 * k, inner - 4 * k, 42 * k, 9.5 * k)
     _signatures(lay, s, mgn, sig_y, inner, k * 0.9)
     _label(lay, _footnote(s, "Individual precinct map posted at the door of the polling place pursuant to "
-                             "Sec. 4, R.A. No. 8189."), mgn, foot_y, inner, 13 * k, 5.5 * k, color="#333333")
+                             "Sec. 4, R.A. No. 8189.", ws, per_page=True), mgn, foot_y, inner, 13 * k, 5.5 * k,
+           color="#333333")
 
     atlas = lay.atlas()
     atlas.setCoverageLayer(ws.precincts)
@@ -927,7 +1024,7 @@ def overview_layout(ws, s, project=None):
     fy = H - mgn - foot_h
     _signatures(lay, s, rx, fy, right_w, k * 1.2)
     _label(lay, _footnote(s, "Map of the city/municipality showing its division into precincts, streets and "
-                             "polling places (Sec. 151, B.P. Blg. 881)."), rx, fy + 32 * k, right_w,
+                             "polling places (Sec. 151, B.P. Blg. 881).", ws), rx, fy + 32 * k, right_w,
            foot_h - 32 * k, 7.5 * k, color="#333333")
     return lay
 

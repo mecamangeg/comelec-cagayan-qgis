@@ -188,7 +188,7 @@ def program_version(path):
         return True, _VERSIONS[key]
     try:
         out = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                             timeout=VERSION_TIMEOUT)
+                             timeout=VERSION_TIMEOUT)   # nosec B603 - a fixed argument list, no shell
     except subprocess.TimeoutExpired:
         return False, f"hermes --version gave no answer within {VERSION_TIMEOUT} seconds"
     except OSError as exc:
@@ -366,7 +366,7 @@ def read_comment(gpkg, cid):
     except sqlite3.Error:
         return None
     try:
-        row = con.execute(f"select STATUS, REPLY, PLAN, TEXT from {comments.TABLE} where rowid = ?",
+        row = con.execute(f"select STATUS, REPLY, PLAN, TEXT from {comments.TABLE} where rowid = ?",   # nosec B608
                           (int(cid),)).fetchone()
     except sqlite3.Error:
         return None
@@ -403,7 +403,7 @@ def has_comments(gpkg):
 
 def has_working(gpkg):
     """True when the file has a comment marked AI WORKING."""
-    return _ask(gpkg, f"select 1 from {comments.TABLE} where STATUS = 'working' limit 1")
+    return _ask(gpkg, f"select 1 from {comments.TABLE} where STATUS = 'working' limit 1")   # nosec B608 - a fixed name
 
 
 def refresh_pins():
@@ -1039,7 +1039,7 @@ class ChatJob(HermesRun):
             from . import companion
             companion._CHAT["on"] = bool(on)
         except Exception:  # noqa: BLE001 - the guard must never stop the panel
-            pass
+            pass   # nosec B110
 
     def _refuse(self, outcome, message):
         self.state, self.outcome, self.message = "failed", outcome, message

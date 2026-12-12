@@ -120,7 +120,7 @@ class Preview:
                 p = g.pointOnSurface().asPoint()
                 self.items.append(_Label(self.canvas, tr.transform(p), f"{old[no]} → {no}" if no in old else no))
             except Exception:  # noqa: BLE001 - a label helps; the outline is drawn anyway
-                pass
+                pass   # nosec B110
         box = QgsRectangle()
         box.setNull()
         for g in shapes:

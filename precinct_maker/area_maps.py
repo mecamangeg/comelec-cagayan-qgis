@@ -84,10 +84,18 @@ class Area:
     lost: list = field(default_factory=list)      # POP barangays not on the map: [(name, voters)]
     empty: list = field(default_factory=list)     # map barangays with no POP rows: names
     part_of: str = ""                             # a split city in a district map: the district
+    pop_date: str = None                          # 1.4.0: the date its POP file states (ISO; "" none; None no POP)
 
     @property
     def has_pop(self):
         return self.voters is not None
+
+    def pop_text(self):
+        """The POP of column (1.4.0, decision 3a): '2 Jul 2026', 'not stated', or '' with no POP."""
+        if self.pop_date is None:
+            return ""
+        words = pop_date_words(self.pop_date)
+        return " ".join(w[:3] if i == 1 else w for i, w in enumerate(words.split())) if words else "not stated"
 
     def drawn_text(self):
         if self.drawn is None or not self.mothers:
@@ -301,7 +309,8 @@ def _kit_maps(folder):
 
 
 def _ro(path):
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    from .workspace import ro_uri
+    return sqlite3.connect(ro_uri(path), uri=True)
 
 
 def _read_code(path):
@@ -346,6 +355,33 @@ def drawn_in(path):
     return total, drawn
 
 
+_POP_DATES = {}
+
+
+def pop_date_words(iso):
+    from .pop_check import date_words
+    return date_words(iso)
+
+
+def _pop_date(item):
+    """The date a town's POP file states (pop_check.pop_date: a date column, its title lines, or the _index.csv
+    beside it), read once per file version. "" when it states none, or one that is not clear (07/02/2026)."""
+    path = getattr(item, "path", "") or ""
+    try:
+        st = os.stat(path)
+        key = (os.path.abspath(path), st.st_mtime, st.st_size)
+    except OSError:
+        return getattr(item, "date", "") or ""
+    if key not in _POP_DATES:
+        from .pop_check import pop_date
+        try:
+            got = pop_date(path)   # the scan's own date (the same rule) only for a file read_file cannot read
+            _POP_DATES[key] = got["date"] or ("" if got["text"] else getattr(item, "date", "")) or ""
+        except Exception:  # noqa: BLE001 - no date is not an error
+            _POP_DATES[key] = ""
+    return _POP_DATES[key]
+
+
 def _town_area(scan, town, reader, kits, only=None, part_of=""):
     """The town as an Area with its barangays as parts. only: the barangay codes to keep (a split city's part of a
     district)."""
@@ -365,6 +401,7 @@ def _town_area(scan, town, reader, kits, only=None, part_of=""):
              QgsGeometry.unaryUnion(geoms) if geoms else None, barangays=len(parts), towns=1, parts=parts,
              part_of=part_of)
     if pop:
+        a.pop_date = _pop_date(pop)
         if only is None:
             s = pop.towns.get(town.code, {})
             a.precincts, a.voters = s.get("rows", 0), s.get("voters", 0) + s.get("app_voters", 0)
@@ -526,7 +563,8 @@ def _memory(name, areas, crs_utm, project, extra=None):
     """A fresh memory layer of areas (PROV-R12), in the map's UTM zone."""
     lay = QgsVectorLayer("MultiPolygon?crs=" + crs_utm.authid() + "&field=code:string&field=name:string"
                          "&field=precincts:integer&field=voters:integer&field=app_voters:integer"
-                         "&field=barangays:integer&field=towns:integer&field=drawn:string&field=col:integer",
+                         "&field=barangays:integer&field=towns:integer&field=drawn:string&field=col:integer"
+                         "&field=pop_date:string",
                          name, "memory")
     tr = QgsCoordinateTransform(WGS84, crs_utm, QgsProject.instance())
     feats = []
@@ -539,7 +577,7 @@ def _memory(name, areas, crs_utm, project, extra=None):
             f.setGeometry(g)
         col = (extra or {}).get(a.code, 0)
         f.setAttributes([a.code, a.name, a.precincts, a.voters, a.app_voters, a.barangays, a.towns, a.drawn_text(),
-                         col])
+                         col, a.pop_text()])
         feats.append(f)
     lay.dataProvider().addFeatures(feats)
     lay.updateExtents()
@@ -844,7 +882,8 @@ def _footnote(plan):
     return ((f"{layouts._esc(addr)}\n" if addr else "") + f"Data sources: {src}.\n{DISCLAIMER}\n"
             "Voters are the POP's figures as published. Those at APP precincts (accessible polling places) are "
             "included, and also shown on their own line. Drawn: the share of the POP's mother precincts drawn on the "
-            "town's map and no longer a draft ('-': not started).\n"
+            "town's map and no longer a draft ('-': not started)."
+            + (" POP of: the date the town's POP file states." if plan.kind != "region" else "") + "\n"
             "Generated [%format_date(now(), 'MMMM d, yyyy')%] with COMELEC Cagayan QGIS.")
 
 
@@ -862,6 +901,8 @@ def _table_of(plan, lay, layer, rows, row_word, x, y, w, h, k, n):
              ("Voters", "coalesce(format_number(\"voters\", 0), '')", 15)]
     if overview or plan.kind == "region":
         cols.append(("Drawn", '"drawn"', 11))
+    if overview and plan.kind != "region":   # 1.4.0: each town's POP date (a region's rows are provinces)
+        cols.append(("POP of", '"pop_date"', 15))
     n_rows = len(rows)
     font = 9.0
     while font > 5.5 and (n_rows + 1) * _row_mm(font, k) > h:
@@ -915,9 +956,10 @@ def file_name(plan, day=None, draft=False):
 
 
 def make_area(scan, kind, key, settings=None, kits_folder=None, mode="clean", out_folder=None, day=None,
-              progress=None, cancelled=None):
+              progress=None, cancelled=None, writing=None):
     """Make the PDF. Checks again first and uses that plan. A town with no POP (FIX FIRST): 'clean' refuses; 'draft'
-    prints the overview and that town's page with the red DRAFT band, and _DRAFT in the file name."""
+    prints the overview and that town's page with the red DRAFT band, and _DRAFT in the file name. writing() is
+    called when the PDF itself is written, the part QGIS cannot stop."""
     if mode not in ("clean", "draft"):
         raise ValueError(f"area mode {mode!r}")
     t0 = time.time()
@@ -936,6 +978,8 @@ def make_area(scan, kind, key, settings=None, kits_folder=None, mode="clean", ou
     atlas._remove_quietly(part)
     if cancelled and cancelled():
         raise AreaError("Stopped. Nothing was made.")
+    if writing:
+        writing()
     try:
         result, err = layouts.export_atlas_pdf(plan.layout, part, DPI)
     except Exception:

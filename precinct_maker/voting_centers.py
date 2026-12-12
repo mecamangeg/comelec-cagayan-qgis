@@ -15,6 +15,9 @@ barangay of the workspace.
   Catalog.find(text)                the choices a typed name matches (any part of the name or its barangay)
   Catalog.pop_vc(no) / spins(no)    what the POP says: the precinct's voting center, its spin-offs voting elsewhere
   refresh(ws)                       the form's list layer and the project variables, after a change
+  unplaced(ws)                      1.4.0: the POP's voting centers with no point yet ("not on the map yet"); the atlas
+                                    prints them in its table only
+  place(ws, name, point)            1.4.0: put one of them on the map (the add-on's own edit: EO mode keeps it)
 The POP's names are kept as they are (they must match COMELEC's records); the barangay where a school really stands
 comes from its point.
 """
@@ -187,6 +190,74 @@ def _distinct(choices):
 
 
 # ------------------------------------------------------------------------------------------------ after a change
+def unplaced(ws, catalog=None):
+    """The POP's voting centers with no point on the map yet (1.4.0): [{"name" (the POP's spelling), "precincts": the
+    numbers that vote there, "voters"}], by name, as the POP gives them (a spin-off that votes at another school counts
+    there: VC_SPINS). The atlas prints them in its table only, with no point on its map."""
+    cat = catalog or Catalog(ws)
+    use = {n: {"precincts": set(), "voters": 0} for n in cat.pop_only}
+
+    def num(v):
+        try:
+            return int(v or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def count(name, no, rv):
+        u = use.get(norm(name))
+        if u is not None:
+            u["precincts"].add(no)
+            u["voters"] += rv
+    for r in cat.pop.rows.values():
+        if r.get("MERGED_INTO"):
+            continue
+        spins = spins_of(r)
+        for no, d in spins.items():
+            count(d["vc"], _txt(no).upper(), num(d.get("rv")))
+        count(r.get("VC_NAME"), _txt(r.get("PRC_NO")).upper(),
+              max(num(r.get("TOT_RV")) - sum(num(d.get("rv")) for d in spins.values()), 0))
+    return [{"name": name, "precincts": sorted(use[n]["precincts"]), "voters": use[n]["voters"]}
+            for n, name in sorted(cat.pop_only.items())]
+
+
+def place(ws, name, point):
+    """Put a voting center of the POP that has no point yet at `point` (a QgsPointXY in the layer's CRS): a new point
+    named as the POP spells it, with the region, town and barangay of the barangay it stands in (1.4.0, "Move a voting
+    center places it"). The add-on's own edit command, so the EO-mode guard keeps it; saved. Refuses, in plain words,
+    a name that already has a point or is not one of the POP's, and a point outside the town. Returns the point's
+    fid."""
+    from qgis.core import QgsGeometry
+    from . import schema
+    cat = Catalog(ws)
+    n = norm(name)
+    if n in cat.points:
+        raise ValueError(f"{_txt(name)} is already on the map: move its point instead (Move a voting center)")
+    if n not in cat.pop_only:
+        raise ValueError(f"{_txt(name)} is not a voting center of the POP kept in this workspace")
+    g = QgsGeometry.fromPointXY(point)
+    b = next((b for b in ws.barangays.getFeatures() if b.hasGeometry() and b.geometry().contains(g)), None)
+    if b is None:
+        raise ValueError("That place is outside the town's barangays: put the voting center where it stands, inside "
+                         "the area")
+    lyr = ws.voting_centers
+    if not lyr.isEditable() and not lyr.startEditing():
+        raise RuntimeError("The voting centers layer cannot be edited (read-only file?)")
+    f = QgsFeature(lyr.fields())
+    for k, *_ in schema.ADMIN + schema.BRGY:
+        if lyr.fields().indexOf(k) >= 0 and b.fields().indexOf(k) >= 0:
+            f[k] = b[k]
+    f["VC_NAME"] = cat.pop_only[n]
+    f.setGeometry(g)
+    lyr.beginEditCommand(f"COMELEC Cagayan QGIS: place voting center {cat.pop_only[n]}")
+    lyr.addFeature(f)
+    lyr.endEditCommand()
+    if not lyr.commitChanges(False):
+        raise RuntimeError(f"Saving failed: {lyr.commitErrors()}")
+    lyr.reload()
+    refresh(ws)
+    return next((v.id() for v in lyr.getFeatures() if norm(v["VC_NAME"]) == n), None)
+
+
 def refresh(ws, project=None, catalog=None):
     """Rebuild the form's searchable list and the project variables (the POP's voting centers, the spin-offs that
     vote elsewhere). Called when a workspace opens, after the voting-center points are saved and after every

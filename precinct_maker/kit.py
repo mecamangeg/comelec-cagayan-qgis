@@ -32,7 +32,9 @@ Rules kept from the build notes (section 0, PROV-R4, R10, R12, R13):
 """
 import datetime
 import gc
+import hashlib
 import html
+import json
 import os
 import re
 import shutil
@@ -41,6 +43,7 @@ import string
 import subprocess
 import time
 import unicodedata
+import uuid
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +58,7 @@ from qgis.PyQt.QtCore import QMarginsF, QRectF, QSizeF
 from qgis.PyQt.QtGui import (QColor, QFont, QFontDatabase, QPageLayout, QPageSize, QPainter, QPdfWriter,
                              QTextDocument)
 
-from . import basemaps, layouts as L, pop_check, pop_table, precincts, schema, styles, workspace
+from . import basemaps, layouts as L, pop_check, pop_table, precincts, schema, snapshots, styles, workspace
 from .compat import flush_deleted, label_property, text_format
 
 # The add-on's visible name and file stem: the BRAND of build notes 1.8, unchanged until the PES decides (question
@@ -128,6 +131,8 @@ class KitReport:
     notes: list = field(default_factory=list)            # plain sentences for the EO
     seconds: float = 0.0
     compression: str = ""            # "ghostscript" (installed: imagery re-encoded) or "lower dpi"
+    kit_id: str = ""                 # 1.4.0: the kit's ID, in its map file (KIT_ID)
+    pop_date: str = ""               # 1.4.0: the POP's report date (YYYY-MM-DD), "" when the file does not state it
 
     def text(self):
         c = self.counts
@@ -330,13 +335,19 @@ def _rename(src, dst, tries=40):
             time.sleep(0.15)
 
 
-def write_pop_csv(src, dst, pop):
+POP_DATE_COLUMN = "POP report date"     # 1.4.0 (decision 3a): every kit's POP_<Town>.csv states its date
+
+
+def write_pop_csv(src, dst, pop, pop_date=""):
     """POP_<Town>.csv: the POP file's precinct rows with only the columns the add-on reads (pop_check.guess_mapping),
     in the file's own order and headings; title lines, totals and every other column are left out, so no name in
     the POP file is ever copied (build notes, section 0). Returns (APP rows [(precinct, voters, cluster)], note or
-    ''). Without a readable POP file, the table is written from the POP stored in the workspace."""
+    ''). Without a readable POP file, the table is written from the POP stored in the workspace.
+    pop_date (1.4.0): the POP's report date (YYYY-MM-DD), written on every row in a last column, "POP report date"
+    ("2 July 2026", the form Excel keeps when the file is saved again); empty when not known."""
     import csv
     apps, note = [], ""
+    when = pop_check.date_words(pop_date) if pop_date else ""
     try:
         if not src:
             raise ValueError("no POP file")
@@ -353,14 +364,14 @@ def write_pop_csv(src, dst, pop):
                 continue
             out.append([r.get(h, "") for h in keep])
             if APP_RE.match(prc):
-                apps.append((prc, _int(r.get(mapping.get("voters") or "", 0)),
+                apps.append((prc, pop_check._int(r.get(mapping.get("voters") or "", 0)),
                              _txt(r.get(mapping.get("cluster") or "", ""))))
         if not out:
             raise ValueError("no precinct rows")
         with open(dst, "w", newline="", encoding="utf-8-sig") as fh:
             w = csv.writer(fh)
-            w.writerow(keep)
-            w.writerows(out)
+            w.writerow(keep + [POP_DATE_COLUMN])
+            w.writerows(row + [when] for row in out)
         return apps, note
     except Exception:  # noqa: BLE001 - any unreadable file: the workspace's own POP stands in
         note = (f"The POP file could not be read, so {os.path.basename(dst)} was written from the POP kept in the map "
@@ -368,13 +379,13 @@ def write_pop_csv(src, dst, pop):
     with open(dst, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["Barangay", "Barangay PSGC", "Established Precinct No.", "Spin-off Precincts",
-                    "Clustered Precinct No.", "Registered Voters", "Voting Center"])
+                    "Clustered Precinct No.", "Registered Voters", "Voting Center", POP_DATE_COLUMN])
         for no in sorted(pop.rows):
             r = pop.rows[no]
             if not r.get("MERGED_INTO"):
                 w.writerow([r.get("BRGY") or "", r.get("BRGY_CODE") or "", no, r.get("SPIN_OFFS") or "",
                             r.get("CP_NO") or "", r.get("TOT_RV") if r.get("TOT_RV") is not None else "",
-                            r.get("VC_NAME") or ""])
+                            r.get("VC_NAME") or "", when])
     return apps, note
 
 
@@ -630,8 +641,30 @@ def _map_background(m, pal):
         m.setBackgroundColor(QColor(pal["background"]))
 
 
+def kit_sources(meta, pop_csv, day):
+    """What a kit is made from (1.4.0): (pop date YYYY-MM-DD or "", the KIT_SOURCES dict). The POP's date is the one
+    recorded when it was imported, else the one its file states (pop_check.pop_date: a DATE column, title lines, an
+    _index.csv beside it)."""
+    have = pop_csv and os.path.isfile(pop_csv)
+    name = os.path.basename(pop_csv) if pop_csv else (meta.get("pop_file") or "")
+    same = bool(name) and name == meta.get("pop_file")
+    date = (meta.get("pop_date") if same else "") or (pop_check.pop_date(pop_csv)["date"] if have else "") or ""
+    sha = (meta.get("pop_sha256") if same else "") or ""
+    if not sha and have:
+        with open(pop_csv, "rb") as fh:
+            sha = hashlib.sha256(fh.read()).hexdigest()
+    return date, {"boundaries": meta.get("SOURCE") or "", "map_file_created": meta.get("CREATED") or "",
+                  "pop_file": name, "pop_date": date, "pop_sha256": sha,
+                  "roads": meta.get("ROADS_SOURCE") or "", "roads_date": meta.get("ROADS_DATE") or "",
+                  "addon_version": addon_version(), "issued": f"{day:%Y-%m-%d}"}
+
+
 def sources_text(ctx, imagery):
-    return ("Sources: precinct targets, the COMELEC Project of Precincts (POP); barangay boundaries as supplied to the "
+    pop = ""
+    if "pop_date" in ctx:                  # 1.4.0 (decision 3a): the POP's date on every map
+        pop = (f" of {pop_check.date_words(ctx['pop_date'])}" if ctx["pop_date"]
+               else " (POP date not stated in the file)")
+    return (f"Sources: precinct targets, the COMELEC Project of Precincts (POP){pop}; barangay boundaries as supplied to the "
             "office (indicative, not official); roads and voting center positions as recorded in the town's map file "
             "(approximate; many roads unnamed)" + ("; imagery © Google" if imagery else
                                                    "; no satellite imagery (no internet when the kit was made)")
@@ -792,7 +825,7 @@ def compress_pdf(path, gs):
         subprocess.run([gs, "-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.6",
                         "-dPassThroughJPEGImages=false", "-dDownsampleColorImages=false",
                         "-dAutoFilterColorImages=false", "-dColorImageFilter=/DCTEncode", f"-sOutputFile={out}", path],
-                       check=True, capture_output=True, timeout=1800, **hide)
+                       check=True, capture_output=True, timeout=1800, **hide)   # nosec B603 - a fixed argument list, no shell
         if 0 < os.path.getsize(out) < os.path.getsize(path):
             os.replace(out, path)
             return True
@@ -992,8 +1025,18 @@ def make_kit(gpkg, pop_csv, kit_dir, progress=None, cancelled=None, probe=None, 
         kit_gpkg = os.path.join(tmp, f"{s}_Precincts.gpkg")
         _copy_gpkg(gpkg, kit_gpkg)
         pop = pop_table.load(kit_gpkg)
-        apps, pop_note = write_pop_csv(pop_csv, os.path.join(tmp, f"POP_{s}.csv"), pop)
+        pop_date, sources = kit_sources(meta, pop_csv, day)
+        apps, pop_note = write_pop_csv(pop_csv, os.path.join(tmp, f"POP_{s}.csv"), pop, pop_date)
         report = KitReport(town=town, province=prov, folder=final, zip_path=zpath, version=addon_version())
+        # 1.4.0: the kit's ID, edition (the day it is issued) and sources; the record of full-mode use starts empty
+        report.kit_id, report.pop_date = f"{s.upper()}-{day:%Y%m%d}-{uuid.uuid4().hex[:6].upper()}", pop_date
+        kit_meta = {"KIT_ID": report.kit_id, "KIT_VERSION": f"{day:%Y-%m-%d}",
+                    "KIT_SOURCES": json.dumps(sources, ensure_ascii=False, sort_keys=True), "mode_log": "",
+                    # a kit made from a map that was sent back, or that the office received: a new kit, not that one
+                    snapshots.RETURNED_KEY: "", snapshots.RECEIVED_KEY: ""}
+        if pop_date and sources["pop_file"] == meta.get("pop_file"):
+            kit_meta["pop_date"] = pop_date      # imported before 1.4.0: the kit's maps print the date too
+        workspace.write_meta(kit_gpkg, **kit_meta)
         if pop_note:
             report.notes.append(pop_note)
         if not pop:
@@ -1034,7 +1077,7 @@ def make_kit(gpkg, pop_csv, kit_dir, progress=None, cancelled=None, probe=None, 
         zone = ws.measure_crs.description() or ws.measure_crs.authid()
         where = " · ".join(p for p in (district, f"Province of {prov}" if prov else "") if p)
         ctx = {"town": town, "slug": s, "office": office_line(prov), "district": district, "where": where,
-               "prepared": long_date(day), "projection": zone, "counts": counts}
+               "prepared": long_date(day), "projection": zone, "counts": counts, "pop_date": pop_date}
         project.setTitle(f"{town}: precinct apportionment kit")   # the PDFs' Title (the .qgz is already saved)
         lyrs = print_layers(ws, brgys, mothers, pal)
         for lyr in lyrs.values():   # after the .qgz is written: the kit's project carries none of these
@@ -1071,6 +1114,10 @@ def make_kit(gpkg, pop_csv, kit_dir, progress=None, cancelled=None, probe=None, 
         if not close_gpkg(kit_gpkg):
             raise KitError(f"The map file copy {os.path.basename(kit_gpkg)} is still in use, so the kit cannot be "
                            "finished. Nothing was saved. Close other programs using it and make the kit again.")
+        try:
+            snapshots.mark_as_issued(kit_gpkg)   # last: what the kit's map holds as it is issued
+        except OSError as exc:
+            raise KitError(f"{exc} Nothing was saved.") from None
 
         steps.at("Packing the kit", 92)
         report.files = sorted(os.listdir(tmp))

@@ -62,6 +62,12 @@ def as_written(text):
     return "<p style='white-space:pre-wrap'>" + bar_text(text) + "</p>"
 
 
+def log_warning(text):
+    """One line in QGIS's log (the COMELEC Cagayan QGIS tab): something went wrong that does not stop the work."""
+    from qgis.core import Qgis, QgsMessageLog
+    QgsMessageLog.logMessage(log_text(text), "COMELEC Cagayan QGIS", Qgis.MessageLevel.Warning)
+
+
 def log_text(text):
     """Text for QGIS's Log Messages panel (QgsMessageLog.logMessage). QGIS 3 reads every message there as HTML,
     and a link in it opens on a click; QGIS 4 shows a message as written unless told otherwise."""

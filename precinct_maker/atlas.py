@@ -55,6 +55,7 @@ RULE_LEVEL = {
     "ATL-F5": "fix",     # a barangay chosen on its own has no precincts
     "ATL-F6": "fix",     # a drawn mother number that is not in the stored POP: it would print stale voters
     "ATL-F7": "fix",     # the printed voters differ from the stored POP
+    "ATL-F8": "fix",     # mixed POP (1.4.0): the barangay waits for a corrected POP: DRAFT, the final atlas waits
     "ATL-C1": "check",   # the other step 4 warnings
     "ATL-C2": "check",   # clustered number empty on the map while the POP has one
     "ATL-C3": "check",   # the precinct table runs onto more pages
@@ -69,7 +70,7 @@ F2_FIX = {"geometry": "Fix its shape in step 2 (4 Check › Show me where finds 
           "inside_brgy": "Move its boundary inside the barangay in step 2.",
           "overlap": "Remove the overlap in step 2 (Move boundary)."}
 C1_RULES = {"gap", "contiguous", "sequence", "cluster", "locked_changed", "voters", "voting_center", "pop_vc", "number",
-            "coverage_edge"}
+            "coverage_edge", "pop_values"}
 C1_FIX = {"gap": "Close the gap in step 2 (Move boundary), or leave it if it is land with no voters.",
           "contiguous": "Check the separate pieces in step 2.",
           "sequence": "Use Renumber precincts in step 2 if the order should change.",
@@ -79,7 +80,8 @@ C1_FIX = {"gap": "Close the gap in step 2 (Move boundary), or leave it if it is 
           "voting_center": "Add the voting center's point in step 2 (Points and lines › Add voting center).",
           "pop_vc": "Correct the POP and import it again, or change the voting center (right-click the precinct).",
           "number": "Check the spin-off numbers in step 3.",
-          "coverage_edge": "Fix it with Move boundary in step 2."}
+          "coverage_edge": "Fix it with Move boundary in step 2.",
+          "pop_values": "Press Import POP again (step 3): the POP's values come back."}
 
 
 class AtlasError(Exception):
@@ -411,6 +413,12 @@ def _check(ws, plan, project, probe):
     if not pop:
         add("ATL-F4", None, "", "No POP is loaded, so the precinct numbers and voters cannot be checked against it.",
             "Import the POP in step 3, then press Check again.")
+    from . import pop_import, workspace
+    for key, w in sorted(pop_import.waiting_of(workspace.read_meta(ws.gpkg)).items()):
+        if key in in_scope:   # mixed POP: the page prints its own, earlier POP; the final atlas waits for the new one
+            add("ATL-F8", key, "", f"{layouts.waiting_line(w)} "
+                f"({pop_import.WAITING_WHY.get(w.get('why'), w.get('why') or '')}).",
+                "Import the corrected POP in step 3 when it comes. Until then, its page can print marked DRAFT.")
     # step 4's rules, once (ATL-F1, F2, F6, C1, N1), each filed under its barangay by key (Issue.key), else by its
     # precinct, else by name (the map's or the POP's spelling)
     name_key = {}

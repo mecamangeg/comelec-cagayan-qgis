@@ -27,6 +27,10 @@ Street blocks (phase 2): in a workspace with a street blocks map, the saved copy
 add_blocks_part(ws, sid) gives an entry made before the blocks map existed an empty one (make street blocks). A copy
 without that part (every workspace without blocks, every entry made before phase 2) leaves the blocks alone.
 
+Stages (1.4.0): a command that marks a territory checked (Checked on the ground) also writes its row in
+precinct_stages. finish() notes the rows the command wrote, and undo takes exactly those back: a check made by hand
+since stays.
+
 Undone entries stay in the list (UNDONE = when), without their saved copy; last(), peek() and undo() skip them.
 Workspaces whose undo table was made by 1.2.0-beta or earlier lack SOURCE and UNDONE: the columns are added on the
 next write, and reading works without them. A saved copy without voting-center points (every one made before
@@ -36,10 +40,26 @@ Each saved precinct has its shape twice: the 9-decimal text that the signature a
 1.3.0-beta9 the exact shape (WKB, as hex), which undo puts back. The text alone moves a corner by up to half a
 billionth of a degree, and a territory with a hairline slit (QGIS 3.34 leaves some after Give area) then crosses
 itself: QGIS 3.34 cannot split it. A copy made before has only the text, and is put back from it as before.
+
+Restore points (1.4.0, EO mode): copies of the whole map file, so the EO can go back further than Undo.
+  keep_as_issued(ws) -> path        a kit's file as issued, copied once at its first open (<Town>_Precincts.as_issued
+                                    .gpkg beside it) and never overwritten: "back to the kit as issued". Only a map
+                                    that is still as issued is copied (the kit makers record what its map holds:
+                                    mark_as_issued). A copy of another kit is set aside, never used
+  as_issued(ws) -> path or None     that copy, when it is there, of this kit and whole
+  take_restore_point(ws) -> path    a copy in restore_points/ (the newest RESTORE_KEEP of each label kept)
+  watch_saves(ws)                   in EO mode, a save first copies the file as it was (the last save), at most once
+                                    every RESTORE_EVERY_S seconds: "back to the last save"
+  restore_points(ws) -> [{path, created, label}]   this kit's, newest first, the as-issued copy last
+  restore(ws, path)                 the EO's tables (precincts, voting centers, the POP, stages, locks), the
+                                    barangays' order and the POP record put back from a copy, all or nothing; the
+                                    file as it was is kept as a restore point first, so going back can itself be
+                                    undone; unsaved edits are dropped
 """
 import datetime
 import hashlib
 import json
+import time
 
 from osgeo import gdal, ogr
 from qgis.core import QgsFeature, QgsGeometry
@@ -49,6 +69,7 @@ from . import blocks as B
 from . import comments as C
 from . import pop_table
 from . import precincts as P
+from .compat import log_warning
 
 ogr.UseExceptions()
 TABLE = "ai_undo"
@@ -251,6 +272,7 @@ def take(ws, key, label, source="", comment=None, vc_fids=(), lock_signatures=No
         data["comment"] = comment
     if vc_fids:
         data["voting_centers"] = [{"fid": int(fid), "wkt": _point_wkt(ws, fid)} for fid in vc_fids]
+    data["stage_before"] = _last_stage(ws)
     if B.layer(ws) is not None:   # street blocks: saved with the precincts, put back with them
         data["blocks"] = B.rows(ws, key, exact=True)
     order = _order(ws) if key == TOWN else None
@@ -308,20 +330,65 @@ def add_blocks_part(ws, sid):
         ds = None
 
 
+def _last_stage(ws):
+    """The id of the newest row of the stages table (0: none yet)."""
+    from . import locks
+    return max((r["id"] or 0 for r in locks._load(ws.gpkg)[locks.STAGES]), default=0)
+
+
+def _stages_since(ws, key, data):
+    """The ids of the stage rows written for this barangay (or the town) since the copy was taken."""
+    from . import locks
+    if "stage_before" not in data:               # a copy made before 1.4.0
+        return []
+    return [r["id"] for r in locks._load(ws.gpkg)[locks.STAGES]
+            if (r["id"] or 0) > data["stage_before"] and _mine(key, r["BRGY_KEY"])]
+
+
 def finish(ws, sid):
     rows = {r["id"]: r for r in _all(ws.gpkg)}
     if sid not in rows:
         return
+    data = _data(rows[sid])
+    data["stages_added"] = _stages_since(ws, rows[sid]["BRGY_KEY"], data)
     ds, lyr = _open(ws.gpkg, write=True)
     try:
         f = lyr.GetFeature(sid)
         f.SetField("AFTER", _sig(ws, rows[sid]))
+        if data["stages_added"]:
+            f.SetField("DATA", json.dumps(data))
         lyr.SetFeature(f)
     finally:
         ds = None
 
 
+def _delete_stages(gpkg, ids):
+    from . import locks
+    if ids:
+        with locks._Edit(gpkg) as e:
+            for fid in ids:
+                e.delete(locks.STAGES, fid)
+
+
+def _with_reviews(gpkg, ids):
+    """The stage rows `ids`, taken back, with the "EO reviewed" rows Send back made from them since: a review does not
+    stay behind without its check."""
+    from . import locks
+    out, led = set(ids), {}
+    for r in sorted(locks._load(gpkg)[locks.STAGES], key=lambda r: r["id"] or 0):
+        no = r["PRC_NO"].upper()
+        if r["id"] not in out and r["STAGE"] == locks.REVIEWED and led.get(no):
+            out.add(r["id"])
+        led[no] = r["id"] in out
+    return sorted(out)
+
+
 def drop(ws, sid):
+    """Forget entry `sid`: its command failed and changed nothing on the map. The stage rows it wrote go too (Checked
+    on the ground records its stage before its remark is saved)."""
+    r = next((r for r in _all(ws.gpkg) if r["id"] == sid), None)
+    if r is not None:
+        _delete_stages(ws.gpkg, _stages_since(ws, r["BRGY_KEY"], _data(r)))
     ds, lyr = _open(ws.gpkg, write=True)
     try:
         if lyr.GetFeature(sid) is not None:
@@ -443,8 +510,12 @@ def undo(ws, force=False, keep=True):
         try:   # provenance only, as every other write of the record (review5 Low 6)
             from . import pop_import
             pop_import.put_back_record(ws.gpkg, data["pop_record"])
-        except Exception:  # noqa: BLE001 - never fails an Undo: the totals are recounted and the step marked undone
-            pass
+        except Exception as exc:  # noqa: BLE001 - never fails an Undo: the totals are recounted, the step marked undone
+            log_warning(f"Undo: the POP's date and file name could not be put back: {exc}")
+    # the stage rows the command wrote; a command that failed part-way was never finished: every row since it began
+    gone = data.get("stages_added", [] if r["AFTER"] else _stages_since(ws, key, data))
+    if gone:
+        _delete_stages(ws.gpkg, _with_reviews(ws.gpkg, gone))
     P.recompute_totals(ws, save=True)
     _restore_points(ws, data.get("voting_centers"))
     if "blocks" in data:                         # street blocks: back with their precincts
@@ -460,3 +531,383 @@ def undo(ws, force=False, keep=True):
     else:
         drop(ws, r["id"])
     return r["LABEL"]
+
+
+# ------------------------------------------------------------------------------------------ restore points (1.4.0)
+RESTORE_FOLDER = "restore_points"
+RESTORE_KEEP = 3                 # copies kept of each kind, automatic and named (a kit's file is tens of MB)
+AUTO_LABEL = "before saving"     # the automatic copy at a save (watch_saves); every other label is a named point
+RESTORE_EVERY_S = 120            # a save copies the file at most this often
+AS_ISSUED = ".as_issued.gpkg"
+# the information table of a map file the provincial office received (returns.receive, 1.4.0 phase 4): its kit as
+# issued is the office's own copy, put beside it then, never a copy of the received file itself
+RECEIVED_KEY = "OFFICE_RECEIVED"
+RETURNED_KEY = "EO_RETURNED_AT"  # ... and of one the EO sent back (returns.make_return): when, last
+PRINT_KEY = "KIT_PRINT"          # ... and of a kit: what its map was when it was issued (map_print)
+# what a restore puts back: what the EO and the add-on change in a kit (the read-only layers never change in EO mode)
+RESTORE_TABLES = ("precincts", "voting_centers", "pop_precincts", "precinct_stages", "precinct_locks",
+                  "precinct_lock_log")
+_WATCHED = {}
+
+
+def remove_db(path):
+    """Delete a GeoPackage copy with SQLite's side files; one that cannot be deleted stays."""
+    import os
+    for tail in ("", "-wal", "-shm", "-journal"):
+        try:
+            os.remove(path + tail)
+        except OSError:
+            pass
+
+
+def _copy_file(src, dst):
+    """A consistent copy of a GeoPackage (SQLite's backup, so a file QGIS has open copies whole), written beside the
+    target first, checked, and then put in place: one file that opens read-only (no journal beside it). OSError when
+    it cannot be made, or is not whole: nothing is left then, and `dst` is as it was."""
+    import os
+    import sqlite3
+    from .workspace import ro_uri
+    part = dst + ".part"
+    remove_db(part)
+    count = "select count(*) from sqlite_master where type = 'table'"
+    try:
+        s = sqlite3.connect(ro_uri(src), uri=True)
+        try:
+            want = s.execute(count).fetchone()[0]
+            d = sqlite3.connect(part)
+            try:
+                s.backup(d)
+            finally:
+                d.close()
+        finally:
+            s.close()
+        d = sqlite3.connect(part)
+        try:
+            d.execute("PRAGMA journal_mode=DELETE")
+            got = d.execute(count).fetchone()[0]
+        finally:
+            d.close()
+        if not want or got != want:
+            raise OSError(f"the copy is not whole ({got} of {want} tables)")
+        os.replace(part, dst)
+    except (sqlite3.Error, OSError) as exc:
+        remove_db(part)
+        raise OSError(f"{os.path.basename(src)} could not be copied: {getattr(exc, 'strerror', None) or exc}") \
+            from exc
+    return dst
+
+
+# what was read of the copies, which are never changed once made (a copy that could not be read is read again)
+_KIT_IDS = {}                    # {path: ((mtime, size), KIT_ID)}
+_WHOLE = {}                      # {path: ((mtime, size), KIT_ID)} of the kits as issued that are still_as_issued
+
+
+def _meta_of(gpkg):
+    """A copy's information table, through sqlite and closed at once: W.read_meta goes through QGIS's connection
+    pool, which keeps the file open, and Windows then cannot delete it when it is pruned (Windows run, 1.4.0). None
+    when it cannot be read (not a map file, or damaged)."""
+    import sqlite3
+    from . import workspace as W
+    try:
+        con = sqlite3.connect(W.ro_uri(gpkg), uri=True)
+        try:
+            return dict(con.execute(f'SELECT "key", "value" FROM "{W.META_TABLE}"').fetchall())   # nosec B608
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+
+
+def _kit_id(gpkg):
+    """A map file's KIT_ID ("" when it is not a kit's); None when the file cannot be read."""
+    meta = _meta_of(gpkg)
+    return None if meta is None else _txt(meta.get("KIT_ID"))
+
+
+def map_print(gpkg):
+    """What a map file's precincts (every value and shape), voting centers (name, barangay, point; their counts
+    follow the precincts) and stored POP (without its date, which the upgrade at the first open may add) are, hashed.
+    "" when it cannot be read."""
+    import sqlite3
+    from . import workspace as W
+    h = hashlib.sha1(usedforsecurity=False)
+    try:
+        con = sqlite3.connect(W.ro_uri(gpkg), uri=True)
+        try:
+            for table in ("precincts", "voting_centers", pop_table.TABLE):
+                cols = [r[1] for r in con.execute(f'pragma table_info("{table}")')]
+                if table == "voting_centers":
+                    cols = [c for c in cols if c.lower() in ("fid", "geom", "brgy", "vc_name")]
+                elif table == pop_table.TABLE:
+                    cols = [c for c in cols if c.lower() not in ("fid", "pop_date")]
+                    if not cols:
+                        continue             # no POP was imported yet
+                if not cols:
+                    return ""
+                names = ", ".join(f'"{c}"' for c in cols)
+                by = "PRC_NO" if table == pop_table.TABLE else "fid"
+                for row in con.execute(f'select {names} from "{table}" order by "{by}"'):   # nosec B608 - the table's own
+                    h.update(repr(row).encode("utf-8"))
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return ""
+    return h.hexdigest()
+
+
+def mark_as_issued(gpkg):
+    """The last step of making a kit: its map file records what it holds now (PRINT_KEY). A copy of it can then be
+    told from a map that was changed since (still_as_issued). Raises OSError when the map file cannot be read (tried
+    three times: another program may hold it for a moment): a kit without it would never have a copy as issued."""
+    import os
+    from . import workspace as W
+    for wait in (0.5, 1.5, 0):
+        seen = map_print(gpkg)
+        if seen:
+            W.write_meta(gpkg, **{PRINT_KEY: seen})
+            return
+        time.sleep(wait)
+    raise OSError(f"The map file {os.path.basename(gpkg)} could not be read to finish the kit. Close other programs "
+                  "using it and make the kit again.")
+
+
+def still_as_issued(gpkg, kit_id):
+    """Is this map file the kit `kit_id` as it was issued: whole, not changed since, not sent back or received? False
+    also when it cannot be read, or its kit did not record what it held."""
+    meta = _meta_of(gpkg) or {}
+    return bool(kit_id and _txt(meta.get("KIT_ID")) == kit_id and not _txt(meta.get(RETURNED_KEY))
+                and not _txt(meta.get(RECEIVED_KEY)) and _txt(meta.get(PRINT_KEY))
+                and _txt(meta.get(PRINT_KEY)) == map_print(gpkg))
+
+
+def _same_kit(ws, path, live=None):
+    """Is the copy at `path` of the kit that is open (the same KIT_ID; none in either: a map that is not a kit's)? A
+    new kit of a town is often unpacked over the old one, and the old kit's copies are then still beside it. live:
+    the open map's KIT_ID, when the caller has it."""
+    import os
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    at = (st.st_mtime_ns, st.st_size)
+    if _KIT_IDS.get(path, (None,))[0] != at:
+        _KIT_IDS.pop(path, None)
+        kit_id = _kit_id(path)
+        if kit_id is None:
+            return False
+        _KIT_IDS[path] = (at, kit_id)
+    live = _kit_id(ws.gpkg) if live is None else live
+    return live is not None and _KIT_IDS[path][1] == live
+
+
+def _stem(ws):
+    import os
+    return os.path.splitext(os.path.basename(ws.gpkg))[0]
+
+
+def as_issued_path(ws):
+    import os
+    return os.path.join(ws.folder, _stem(ws) + AS_ISSUED)
+
+
+def as_issued(ws):
+    """The kit as issued, when its copy is beside the map file, of this kit, and whole; else None."""
+    path = as_issued_path(ws)
+    if not _same_kit(ws, path):
+        return None
+    if _WHOLE.get(path) != _KIT_IDS[path]:
+        if not still_as_issued(path, _KIT_IDS[path][1]):
+            return None
+        _WHOLE[path] = _KIT_IDS[path]
+    return path
+
+
+def keep_as_issued(ws):
+    """A kit's map file (its information table has a KIT_ID) as issued: copied once, at the first open, beside it;
+    never overwritten. Only a map that is still as issued is copied (still_as_issued): when the copy is lost or
+    damaged, or could not be made in time, a changed map never takes its place, and there is none. A copy of another
+    kit (a new kit unpacked over the old one), or a damaged one, is set aside first (<stem>.as_issued.old-<n>.gpkg). A
+    file that is not a kit's, one that was sent back or that the provincial office received (returns.receive puts the
+    office's own kit beside it), or a folder that cannot be written, gets none. Returns the copy's path, or None."""
+    import os
+    from . import workspace as W
+    meta = W.read_meta(ws.gpkg) if ws.gpkg and not ws.gpkg.endswith(AS_ISSUED) else {}
+    if not meta.get("KIT_ID"):
+        return None
+    kept = as_issued(ws)
+    if kept or meta.get(RECEIVED_KEY) or meta.get(RETURNED_KEY):
+        return kept
+    path = as_issued_path(ws)
+    if not os.access(ws.folder, os.W_OK):
+        return None
+    if not still_as_issued(ws.gpkg, _txt(meta["KIT_ID"])):
+        log_warning("There is no copy of this kit as it was issued, and the map has changed since (or cannot be read "
+                    "now), so none is made: the list of what changed since the kit cannot be made on this computer")
+        return None
+    if os.path.exists(path):
+        n = 1
+        while os.path.exists(f"{path[:-5]}.old-{n}.gpkg"):
+            n += 1
+        os.replace(path, f"{path[:-5]}.old-{n}.gpkg")
+    return _copy_file(ws.gpkg, path)
+
+
+def take_restore_point(ws, label="saved", keep=None):
+    """A copy of the map file as it is on disk now, in restore_points/ beside it
+    (<stem>.<YYYYMMDD-HHMMSS>.<label>.gpkg). The newest RESTORE_KEEP of its label are kept: the automatic copies at a
+    save (AUTO_LABEL) never push out a named point, and going back and forth never pushes out "before the POP update".
+    keep: a copy that stays whatever its age (the one restore goes back to). Returns the copy's path."""
+    import os
+    folder = os.path.join(ws.folder, RESTORE_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    safe = "".join(c if c.isalnum() else "-" for c in label)[:30]
+    path = os.path.join(folder, f"{_stem(ws)}.{stamp}.{safe}.gpkg")
+    n = 1
+    while os.path.exists(path):
+        n += 1
+        path = os.path.join(folder, f"{_stem(ws)}.{stamp}-{n}.{safe}.gpkg")
+    _copy_file(ws.gpkg, path)
+    for old in [p["path"] for p in restore_points(ws) if p["label"] == safe.replace("-", " ")][RESTORE_KEEP:]:
+        if keep is None or os.path.abspath(old) != os.path.abspath(keep):
+            remove_db(old)
+    return path
+
+
+def restore_points(ws):
+    """[{"path", "created" (datetime), "label"}]: this kit's restore points, newest first; the kit as issued last.
+    Copies of another kit, and copies that cannot be read, are left out."""
+    import os
+    import re
+    out = []
+    folder = os.path.join(ws.folder, RESTORE_FOLDER)
+    pat = re.compile(re.escape(_stem(ws)) + r"\.(\d{8}-\d{6})(?:-\d+)?\.([^.]*)\.gpkg$")
+    live = _kit_id(ws.gpkg)
+    for name in os.listdir(folder) if os.path.isdir(folder) else ():
+        m = pat.match(name)
+        if m and _same_kit(ws, os.path.join(folder, name), live):
+            out.append({"path": os.path.join(folder, name), "label": m.group(2).replace("-", " "),
+                        "created": datetime.datetime.strptime(m.group(1), "%Y%m%d-%H%M%S"),
+                        "mtime": os.path.getmtime(os.path.join(folder, name))})
+    out.sort(key=lambda p: (p["created"], p["mtime"]), reverse=True)
+    issued = as_issued(ws)
+    if issued:
+        out.append({"path": issued, "label": "as issued", "created": datetime.datetime.fromtimestamp(
+            os.path.getmtime(issued)), "mtime": os.path.getmtime(issued)})
+    return out
+
+
+def watch_saves(ws):
+    """In EO mode, each save of the precincts or the voting centers first copies the map file as it was, the last
+    save (take_restore_point), at most once every RESTORE_EVERY_S seconds. Attached once per layer."""
+    from . import eo_mode
+
+    def before(*_args):
+        if eo_mode.is_full():
+            return
+        pts = [p for p in restore_points(ws) if p["label"] != "as issued"]
+        if pts and time.time() - pts[0]["mtime"] < RESTORE_EVERY_S:
+            return
+        try:
+            take_restore_point(ws, AUTO_LABEL)
+        except Exception as exc:  # noqa: BLE001 - a copy that fails never stops a save, and the EO is told
+            eo_mode.notify(f"No restore point could be made before this save ({exc}). Your work is saved as usual. "
+                           "Check that the disk is not full.")
+
+    for lyr in (ws.precincts, ws.layers.get("voting_centers")):
+        if lyr is None or lyr.id() in _WATCHED:
+            continue
+        lyr.beforeCommitChanges.connect(before)
+        lyr.willBeDeleted.connect(lambda lid=lyr.id(): _WATCHED.pop(lid, None))
+        _WATCHED[lyr.id()] = before
+
+
+def restore(ws, path):
+    """Go back to a restore point (or the kit as issued): the EO's tables (RESTORE_TABLES), the barangays' order in the
+    POP and the POP record of the information table are put back from the copy at `path`, all of it or nothing. The
+    file as it is now is kept as a restore point first; then unsaved edits are dropped (the panel asks first). The
+    layers reload; the totals, the voting-center list and the final marks follow (when one of them fails, the map is
+    back all the same, and the EO is told). Returns the restore point made of the file as it was. ValueError, with
+    nothing changed, when the copy is damaged or of another kit, or the open map file cannot be read now."""
+    import os
+    import sqlite3
+    from . import eo_mode, locks, pop_import, voting_centers
+    from . import precincts as P
+    from . import workspace as W
+    if not os.path.exists(path):
+        raise ValueError("That restore point is no longer there")
+
+    def tables(gpkg):
+        """{table: (its columns, its number of rows)} of the RESTORE_TABLES and the barangays in a file."""
+        con = sqlite3.connect(W.ro_uri(gpkg), uri=True)
+        try:
+            names = [t for (t,) in con.execute("select name from sqlite_master where type = 'table'")]
+            return {t: ([r[1] for r in con.execute(f'pragma table_info("{t}")')],
+                        con.execute(f'select count(*) from "{t}"').fetchone()[0])   # nosec B608 - a fixed name
+                    for t in names if t in RESTORE_TABLES + ("barangays",)}
+        finally:
+            con.close()
+    meta = _meta_of(path)
+    try:
+        theirs = tables(path) if meta is not None else {}
+    except sqlite3.Error:
+        theirs = {}
+    # a whole map has its barangays; it may have no precincts yet, no stored POP and no stages (a copy from before the
+    # first one was drawn, the first Import POP, or 1.4.0): going back then empties them
+    if "precincts" not in theirs or not theirs.get("barangays", ((), 0))[1]:
+        raise ValueError("That copy is damaged: it holds no map. Nothing was changed. Choose another one")
+    now = _meta_of(ws.gpkg)
+    try:
+        mine = tables(ws.gpkg) if now is not None else {}
+    except sqlite3.Error:
+        mine = {}
+    if "precincts" not in mine:
+        raise ValueError("The map file that is open cannot be read at the moment. Nothing was changed. Close other "
+                         "programs that use it, and go back again")
+    if not _same_kit(ws, path, _txt(now.get("KIT_ID"))):
+        raise ValueError("That copy is of another kit. Nothing was changed. Choose another one")
+    before = take_restore_point(ws, "before going back", keep=path)
+    for lyr in ws.layers.values():
+        if lyr.isEditable():
+            lyr.rollBack()
+    ds = ogr.Open(ws.gpkg, 1)
+    try:
+        ds.ExecuteSQL("ATTACH DATABASE '" + path.replace("'", "''") + "' AS rp")
+        try:
+            ds.StartTransaction()
+            try:
+                for t in RESTORE_TABLES:
+                    if t not in mine:
+                        continue
+                    ds.ExecuteSQL(f'DELETE FROM main."{t}"')   # nosec B608 - a fixed name
+                    cols = [c for c in mine[t][0] if c in theirs.get(t, ((),))[0]]
+                    if cols:
+                        c = ", ".join(f'"{x}"' for x in cols)
+                        ds.ExecuteSQL(f'INSERT INTO main."{t}" ({c}) SELECT {c} FROM rp."{t}"')   # nosec B608
+                if "POP_ORDER" in mine["barangays"][0]:
+                    then = ('(SELECT b."POP_ORDER" FROM rp."barangays" b WHERE b."fid" = main."barangays"."fid")'
+                            if "POP_ORDER" in theirs["barangays"][0] else "NULL")
+                    ds.ExecuteSQL(f'UPDATE main."barangays" SET "POP_ORDER" = {then}')   # nosec B608 - fixed names
+                W.set_meta(ds, **pop_import.record_back(now, pop_import.record_of(meta)))
+                ds.CommitTransaction()
+            except Exception:
+                ds.RollbackTransaction()         # all of it or none: the map stays as it was
+                raise
+        finally:
+            ds.ExecuteSQL("DETACH DATABASE rp")
+    finally:
+        ds = None
+    for lyr in ws.layers.values():
+        lyr.dataProvider().reloadData()
+        lyr.reload()
+        lyr.triggerRepaint()
+    missed = []
+    for step in (lambda: P.recompute_totals(ws, save=True), lambda: voting_centers.refresh(ws), lambda: locks.sync(ws)):
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 - the map is back: never reported as "could not go back"
+            missed.append(str(exc))
+    if missed:
+        eo_mode.notify("The map is back as it was then, but its totals and lists could not all be made again "
+                       f"({'; '.join(missed)}). Close the map and open it again.")
+    return before

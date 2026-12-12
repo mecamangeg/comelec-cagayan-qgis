@@ -668,7 +668,7 @@ class AskPanel(QgsDockWidget):
                 places += [(_txt(n), "school") for (n,) in
                            knowledge._sql('SELECT "NAME" FROM schools WHERE "TOWN_PSGC" = ?', (code,)) if _txt(n)]
             except Exception:  # noqa: BLE001 - no knowledge file: the schools are simply not links
-                pass
+                pass   # nosec B110
             for name, kind in places:          # the names themselves first: a later one never takes an earlier's
                 out.setdefault(name, kind)
                 canon.setdefault(name, name)

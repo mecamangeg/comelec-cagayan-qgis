@@ -1,6 +1,6 @@
 <html><head><meta charset="utf-8"><title>How to use this kit: $town</title></head>
 <body style="font-family: '$font'; font-size: 8.8pt; color: #1b1b1b;">
-<!-- The kit's how-to page (kit.py, 1.3.0-beta8). Rendered by Qt (QTextDocument), not a browser: keep to Qt's
+<!-- The kit's how-to page (kit.py, 1.3.0-beta8; EO mode's seven steps since 1.4.0). Rendered by Qt (QTextDocument), not a browser: keep to Qt's
      rich-text subset (tables, no CSS grid, no border-radius). Placeholders are filled by kit.py and are already
      HTML-escaped. Generic for any province: no province, office or person is written here, only placeholders. -->
 <p align="center" style="margin: 0; font-size: 8.5pt;">Republic of the Philippines</p>
@@ -39,16 +39,16 @@ Spin-off precincts (0001B, 0001C) and APP precincts (0001P1) share the territory
 <td width="50%" style="border: 1px solid #c9ced6;"><b>In QGIS</b> (faster, and checked for you)
 <ol style="margin-top: 2px;">
 <li>QGIS: <i>Plugins › Manage and Install Plugins › Install from ZIP</i>, choose <b>$addon</b>.</li>
-<li>Unzip this kit into one folder. Open <b>${slug}_Precincts.qgz</b>. Open the panel: press the toolbar button
-<b>$product</b> (blue map icon with its name), or use <i>Vector › $product › $product</i>.</li>
-<li>Tab <b>2 Draw</b>: choose a barangay, <b>Zoom to it</b>. <b>Edit attributes</b> shows a precinct's voters, spin-offs and <b>Territory</b>.</li>
-<li>Move a line: <b>Move boundary</b>, drag a corner or a line; the neighbouring precinct follows (no gap, no overlap).
-Move a whole area: <b>Give land</b> (Fine-tune), draw around the land, then click the precinct that receives it.</li>
-<li>Write the sitios and puroks in <b>Territory</b>, or type <i>describe</i> and the barangay name in the command box.
-To swap two numbers: <b>Change number</b>.</li>
-<li>Move each voting center to its building, and add the missing ones (listed on the worksheet).</li>
-<li><b>Save edits</b>. Tab <b>4 Check</b> lists any gaps, overlaps, precincts over 200 voters and missing descriptions.</li>
-<li>Send <b>${slug}_Precincts.gpkg</b> to the Office of the Provincial Election Supervisor.</li>
+<li>Unzip this kit into a folder of your own (not inside the ZIP, not in OneDrive). Open
+<b>${slug}_Precincts.qgz</b> and the panel: the toolbar button <b>$product</b> (blue map icon), or <i>Vector › $product</i>.</li>
+<li>Press <b>Next step</b> and follow the seven steps. Precincts, their numbers and their voters change only through
+<b>Update from the POP</b>.</li>
+<li><b>Adjust boundaries</b>: <b>Move boundary</b> (drag a corner or a line; the neighbour follows, no gap, no
+overlap) or <b>Give land</b> (draw around the land, click the precinct that receives it). Write the sitios and puroks
+in <b>Territory</b> (<b>Edit attributes</b>).</li>
+<li>Move each voting center to its building; <b>Place a voting center</b> puts the missing ones (listed on the
+worksheet). Mark each territory that is right <b>Territory checked</b>.</li>
+<li><b>Check</b>, <b>Make the atlas</b>, then <b>Send back</b>: send its ZIP to the Office of the Provincial Election Supervisor.</li>
 </ol></td>
 </tr>
 </table>
@@ -57,7 +57,7 @@ To swap two numbers: <b>Change number</b>.</li>
 <tr><td style="background-color: #fff4e5;"><b>Please note.</b> This is a <b>working map for precinct apportionment</b>, not an official precinct map.
 Barangay boundaries are indicative: report a wrong boundary instead of following it.
 Voting center positions and the roads are approximate; many roads have no name and some may be missing.
-Name or add them in the Roads layer as you go. The satellite background in QGIS needs internet.
+Tell the provincial office about a missing or wrong road. The satellite background in QGIS needs internet.
 Never add voters' names to the file (Data Privacy Act, RA 10173).</td></tr>
 </table>
 

@@ -583,7 +583,7 @@ def put_back(ws, cid, before):
         try:
             _drop_thread(ws, cid)
         except Exception:  # noqa: BLE001 - replies of a removed comment are never shown: not worth failing Undo
-            pass
+            pass   # nosec B110
     else:
         _set(ws, cid, **before)
         again = {"proposed": "the proposal waits for approval again.",

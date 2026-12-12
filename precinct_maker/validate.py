@@ -43,7 +43,21 @@ REFS = {
     "pop": "Project of Precincts: one territory for each mother precinct of the barangay in the POP",
     "pop_vc": "Project of Precincts: each precinct votes at the voting center the POP gives it; the map and the POP "
               "must agree",
+    "pop_values": "Project of Precincts: a precinct's voters, spin-offs and clusters are the POP's; they change only "
+                  "through Import POP",
 }
+# 1.4.0: the POP's values a precinct of the map must carry as the stored POP gives them (the voting center: pop_vc)
+POP_VALUE_WORDS = {"TOT_RV": "voters", "MALE_REG": "male voters", "FEMALE_REG": "female voters",
+                   "SPIN_OFFS": "spin-offs", "CP_NO": "clustered numbers"}
+
+
+def _pop_differs(k, have, want):
+    if k in ("SPIN_OFFS", "CP_NO"):
+        return sorted(split_list(have)) != sorted(split_list(want))
+    try:
+        return int(have) != int(want)
+    except (TypeError, ValueError):
+        return _txt(have) != _txt(want)
 
 # QGIS's own coverage check (item #4): neighbouring precincts of a barangay must meet on exactly the same line
 COVERAGE_ALG = "native:coveragevalidate"   # QGIS 3.36+ with GEOS 3.12+; skipped quietly where it is missing
@@ -141,6 +155,18 @@ def run_checks(ws, max_voters=200, max_cp_voters=0, gap_tol_m2=25.0, overlap_tol
                 add(WARNING, "pop", _txt(p["BRGY"]), no, f"{no} is not a POP precinct of this barangay{where}. "
                     + (f"Its POP precincts are {pop_table.ranges(own)}." if own else "The POP has none here."),
                     p.geometry())
+        for p, _ in precs:   # 1.4.0: the map carries the stored POP's values (they change only through Import POP)
+            no = _txt(p["PRC_NO"]).upper()
+            r = pop.rows.get(no)
+            if not r or r.get("MERGED_INTO") or pop_table._key(r.get("BRGY_CODE"), r.get("BRGY")) != brgy_key(p):
+                continue
+            want = pop.values(no)
+            diff = [w for k, w in POP_VALUE_WORDS.items() if k in want and k in p.fields().names()
+                    and _pop_differs(k, p[k], want[k])]
+            if diff:
+                add(WARNING, "pop_values", _txt(p["BRGY"]), no, f"Its {', '.join(diff)} differ from the POP kept in "
+                    "this workspace. The POP's values change only through Import POP (step 3): import the POP "
+                    "again to put them back", p.geometry())
         for key in pop.by_brgy:
             nums = pop.active(key)
             missing = [n for n in nums if n not in drawn.get(key, set())]

@@ -58,7 +58,7 @@ SEC_PER_BRGY = 0.4                   # section 10: measured on Tuguegarao (a gue
 STRAY_SHARE = 0.05                   # a town with fewer of a POP's rows is a stray code, not a second town
 FULL_HASH = 32 * 1024 * 1024         # bigger files are hashed by samples (stamp)
 CACHE_NAME = "Start_scan_cache.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2   # 2 (1.4.0): a date that could be read two ways is no longer guessed
 META_TABLE = "precinct_maker_meta"   # workspace.META_TABLE: a workspace made by this add-on
 
 ROLES = {"barangays": "Barangay map", "barangay_names": "Barangay map without codes", "towns": "Town map",
@@ -833,22 +833,18 @@ def _shp_boxes(shp):
 
 
 def _date(text):
+    """A map layer's date cell as YYYY-MM-DD; None when there is none or it could be read two ways (07/02/2026): never a
+    guess (pop_check.parse_date, the POP's rule)."""
     t = str(text or "").strip()
     if not t:
         return None
     for fmt in ("%Y/%m/%d", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d-%b-%y", "%d-%b-%Y",
-                "%d %B %Y", "%B %d, %Y", "%m/%d/%Y", "%d/%m/%Y"):
+                "%d %B %Y", "%B %d, %Y"):
         try:
             return datetime.datetime.strptime(t[:len(t)], fmt).date().isoformat()
         except ValueError:
             continue
-    m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})", t)
-    if m:
-        try:
-            return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
-        except ValueError:
-            return None
-    return None
+    return PC.parse_date(t)
 
 
 def _repair_text(text):
@@ -1124,8 +1120,8 @@ def _read_table(path):
     is found (W-C19), and a text table is read whatever its extension. Raises OSError / ValueError / csv.Error."""
     ext = os.path.splitext(path)[1].lower()
     if ext in PC.SHEETS:
-        headers, rows, info = PC.read_file(path)
-        info = dict(info, title_lines=0)
+        headers, rows, info = PC.read_file(path)   # title lines above the header are skipped there, as in a CSV
+        info = dict(info, title_lines=len(info.get("titles") or []))
         if _header_score(headers) >= 3:
             return headers, rows, info
         for k, r in enumerate(rows[:20]):
@@ -1140,9 +1136,9 @@ def _read_table(path):
                 return new, out, dict(info, title_lines=k + 1)
         return headers, rows, info
     if ext in (".csv", ".txt"):
-        headers, rows, info = PC.read_file(path)
+        headers, rows, info = PC.read_file(path)   # title lines above the header are skipped there (1.4.0)
         if _header_score(headers) >= 3 or not rows:
-            return headers, rows, dict(info, title_lines=0)
+            return headers, rows, dict(info, title_lines=len(info.get("titles") or []))
     return _read_text_table(path)
 
 
@@ -1222,8 +1218,6 @@ def _classify_table(path, parts, size, mtime):
                  and TOWN_COL.search(re.sub(r"[^A-Z0-9 ]+", " ", h.upper())) and "VOTING" not in h.upper()
                  and "CENTER" not in h.upper()), "")
     tvals = set()
-    pop_date = ""
-    dcol = next((h for h in headers if h and "DATE" in h.upper() and not PC._namey(h)), "")
     for r in rows:
         prc = PC.normalize_precinct(r.get(pcol, ""))
         if not _PREC.match(prc):
@@ -1252,10 +1246,9 @@ def _classify_table(path, parts, size, mtime):
             e["app_voters"] += v or 0
         if tcol and r.get(tcol, "").strip():
             tvals.add(r[tcol].strip().casefold())
-        if dcol and not pop_date:
-            pop_date = _date(r.get(dcol, "")) or ""
     it = Item("pop", path, "", list(parts), prows, size=size, mtime=mtime, fields=mapping)
-    it.date = pop_date
+    stated = PC.pop_date(path, headers, rows, info)   # its date column, by the maps' own rule: never a guess
+    it.date = (stated["date"] or "") if stated["where"].startswith("column") else ""
     it.info = {"entities": list(ents.values()), "encoding": info.get("encoding"), "delimiter": info.get("delimiter"),
                "blank_lines": info.get("blank_lines", 0), "title_lines": info.get("title_lines", 0),
                "has_codes": bool(scol) and any(parse_code(e["raw"])[1] == 10 or _DAMAGED.match(e["raw"])

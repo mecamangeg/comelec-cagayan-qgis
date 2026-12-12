@@ -283,7 +283,7 @@ class DragBoundaryTool(QgsMapTool):
         try:
             self.canvas().snappingUtils().locatorForLayer(self.layer).init()
         except Exception:  # noqa: BLE001 - it is built at the next hover instead
-            pass
+            pass   # nosec B110
 
     def _uses_blocks(self, key, fresh=False):
         if fresh or key not in self._uses:

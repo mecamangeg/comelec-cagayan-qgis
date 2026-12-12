@@ -396,9 +396,9 @@ def set_path(p):
 
 def _read_meta(p):
     try:
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        con = sqlite3.connect(W.ro_uri(p), uri=True)
         try:
-            return dict(con.execute(f'SELECT "KEY", "VALUE" FROM "{META}"').fetchall())
+            return dict(con.execute(f'SELECT "KEY", "VALUE" FROM "{META}"').fetchall())   # nosec B608 - a fixed name
         finally:
             con.close()
     except sqlite3.Error:
@@ -442,7 +442,7 @@ def _sql(query, args=()):
     p = path()
     if not p or not os.path.exists(p):
         return []
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    con = sqlite3.connect(W.ro_uri(p), uri=True)
     try:
         return con.execute(query, args).fetchall()
     finally:
@@ -920,7 +920,7 @@ def _other_barangay(ws, ruler, name):
            "notes": [(f"{_txt(b['NAME'])} is in {_txt(b['TOWN'])}, not in {ws.citymun}: its precincts are drawn "
                       "in that town's workspace."), NOTE_BOUNDS, NOTE_DEPED, NOTE_ROADS]}
     if _has_pop():
-        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "BRGY_PSGC" = ? ORDER BY "PRC_NO"', (_txt(b["PSGC"]),))
+        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "BRGY_PSGC" = ? ORDER BY "PRC_NO"', (_txt(b["PSGC"]),))   # nosec B608
         if rows:
             out["published_pop"] = _pop_brgy(rows)
             out["sources"].append(SRC_POP)
@@ -1281,11 +1281,11 @@ def pop_figures(town=None, brgy=None):
                 pairs = mine
         b, tw, code = _choose(brgy, [(f"{p[0]} ({p[1]})", p) for p in pairs] + [(p[0], p) for p in pairs],
                               "barangay", " in the published POPs")
-        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "BRGY_PSGC" = ? AND "TOWN" = ? ORDER BY "PRC_NO"', (code, tw))
+        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "BRGY_PSGC" = ? AND "TOWN" = ? ORDER BY "PRC_NO"', (code, tw))   # nosec B608
         out = {"barangay": b, "town": tw, "psgc": code, **_pop_brgy(rows),
                "precincts": [{"no": r[3], "clustered": r[4], "voters": r[5], "voting_center": r[6]} for r in rows]}
     elif t is not None:
-        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "TOWN" = ? ORDER BY "PRC_NO"', (t[0],))
+        rows = _sql(f'SELECT {_POP_COLS} FROM pop WHERE "TOWN" = ? ORDER BY "PRC_NO"', (t[0],))   # nosec B608
         per = {}
         for r in rows:
             per.setdefault(r[1], []).append(r)

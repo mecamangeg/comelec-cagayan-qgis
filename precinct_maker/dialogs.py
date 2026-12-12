@@ -242,6 +242,13 @@ PARTIAL_GENERAL = ("each precinct drawn in {them} whose number this POP does not
                    "values; its territory stays, and it is listed under Needs your attention. One whose number this "
                    "POP puts in another barangay is not filled and keeps its values. Undo brings them back.")
 
+OLDER_TEXT = ("{words}\n\n{effects}\n\nCheck that this is the file you want. Use the older POP anyway?")
+OLDER_EFFECTS = ("If you use it, the map goes back to the older POP's voters, spin-offs, clustered numbers and voting "
+                 "centers, and the maps show its date. Undo brings the newer ones back.")
+OLDER_WAITING = " {words} for a corrected POP, and {keep} the one on the map."
+OLDER_NOTHING = "Both have the same voters and precincts, so only the date changes: the maps will show the older one."
+OLDER_YES = "Use the older POP"
+
 
 def _blank(v):
     return v if v not in (None, "") else "(blank)"
@@ -255,6 +262,10 @@ def change_groups(diff):
     """The preview's groups, in order: [(title, [lines], open)]. Each title carries its count; the groups that need the
     EO's eye are open, the rest folded. Plain words only (no field names)."""
     out = []
+    if diff.get("older"):
+        out.append(("This POP is older than the one the map has",
+                    [f"{pop_import.older_words(diff['older'])} You are asked before it is used. Check that this is the "
+                     "file you want."], True))
     if diff["renumbered"]:
         out.append((f"This POP looks renumbered ({_plural(len(diff['renumbered']), 'barangay', 'barangays')})",
                     [f"{b}: the precinct numbers on the map and in this POP do not agree. Nothing is renumbered on "
@@ -267,6 +278,9 @@ def change_groups(diff):
                                  PARTIAL_GENERAL.format(them="it")) +
                      " It may be only part of the town's POP: you are asked before the map is updated."
                      for b in diff["partial"]], True))
+    if diff.get("waiting"):                      # EO mode (1.4.0, mixed POP)
+        out.append((f"Left as they are: {_plural(len(diff['waiting']), 'barangay waits', 'barangays wait')} for a "
+                    "corrected POP", [pop_import.waiting_text(w) for w in diff["waiting"]], True))
     rows = [f"{r['prc']}   {r['brgy']}   {_blank(r['old'])} -> {_blank(r['new'])}" for r in diff["voters"]]
     if diff["first"]:
         out.append((f"New precincts: they take the POP's voters ({len(rows)})", rows, True))
@@ -364,6 +378,48 @@ def confirm_partial(parent, names, effects=None):
     return box.clickedButton() is yes
 
 
+def older_box(parent, older, nothing=False, waiting=0):
+    """1.4.0: the plain question before a POP that is older than the one the map has (older: the plan's "older", both
+    dates) is used. Cancel is the default (Enter and Esc both cancel); OLDER_YES uses it. nothing: the plan changes
+    nothing but the date. waiting: how many barangays would wait for a corrected POP."""
+    box = QMessageBox(parent)
+    box.setWindowTitle("COMELEC Cagayan QGIS")
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setText(OLDER_TEXT.format(words=pop_import.older_words(older),
+                                  effects=OLDER_NOTHING if nothing else
+                                  OLDER_EFFECTS + (OLDER_WAITING.format(
+                                      words=_plural(waiting, "barangay would wait", "barangays would wait"),
+                                      keep="keeps" if waiting == 1 else "keep") if waiting else "")))
+    plain_box(box)
+    yes = box.addButton(OLDER_YES, QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    yes.setAccessibleName(OLDER_YES)
+    return box, yes
+
+
+def confirm_older(parent, older, nothing=False, waiting=0):
+    """True only when the EO answers Use the older POP."""
+    box, yes = older_box(parent, older, nothing=nothing, waiting=waiting)
+    exec_dialog(box)
+    return box.clickedButton() is yes
+
+
+def date_text(found):
+    """The POP date line of the import window (1.4.0): the date as read and where, or why the maps will say "not
+    stated". found: pop_check.pop_date's answer."""
+    where = {"title line": "the title line", "_index.csv": "_index.csv beside the file"}.get(
+        found["where"], found["where"].replace("column ", "the column ", 1))
+    if found["date"]:
+        return (f"POP date: {pop_check.date_words(found['date'])} (from {where}). The maps will show it.")
+    if found["text"]:
+        return (f"POP date: \"{found['text']}\" in {where} is not clear (it could be read two ways, or has two dates). "
+                "The maps will say the POP date is not stated.")
+    return ("POP date: not stated in the file. The maps will say so, with the day it was imported. A column with "
+            "DATE in its name (for example \"POP report date\") gives the date.")
+
+
 class PopImportDialog(QDialog):
     """Check a POP file, and (not check_only) show what importing it would change, then import it. The banner says
     GOOD TO USE / CAN BE USED - n to check / CANNOT BE USED YET - n to fix first. With a workspace, the tab "What
@@ -384,6 +440,7 @@ class PopImportDialog(QDialog):
         self.plan_error = ""
         self.renumbered_ok = False
         self.partial_ok = False
+        self.older_ok = False
         self.setWindowTitle("COMELEC Cagayan QGIS - Check POP file" if check_only else
                             "COMELEC Cagayan QGIS - Import Project of Precincts (POP)")
         self.resize(760, 560)
@@ -410,6 +467,11 @@ class PopImportDialog(QDialog):
         lay.addLayout(top)
         self.banner = Banner()
         lay.addWidget(self.banner)
+        self.date_line = QLabel("")              # 1.4.0 (decision 3a): the POP's date as read, before anything is written
+        self.date_line.setWordWrap(True)
+        self.date_line.setTextFormat(Qt.TextFormat.PlainText)
+        self.date_line.setAccessibleName("POP date")
+        lay.addWidget(self.date_line)
         self.tabs = QTabWidget()
         self.changes = None
         if ws is not None and not check_only:
@@ -489,6 +551,7 @@ class PopImportDialog(QDialog):
         if self.changes is not None:
             self.changes.clear()
         self.banner.set_state("", "Choose a POP file. It is checked as soon as you choose it.")
+        self.date_line.setText("")
         self._set_action("Import", False)
         self.save.setEnabled(False)
 
@@ -538,6 +601,7 @@ class PopImportDialog(QDialog):
             res = {"verdict": "CANNOT BE USED YET - 1 to fix first", "state": "fix", "findings": [f], "totals": {},
                    "mapping": {}, "headers": []}
         self.check_result = res
+        self.date_line.setText(date_text(pop_check.pop_date(path)) if res.get("headers") else "")
         findings = res["findings"]
         self.table.set_findings(findings)
         n_fix = sum(1 for f in findings if f.level == "fix")
@@ -624,9 +688,15 @@ class PopImportDialog(QDialog):
                 text += "\n" + NOTHING_LINE + ("" if plan.get("named", True) else " " + NOTHING_USE_LINE)
             if plan.get("cluster_kept") and not plan["nothing"]:
                 text += "\n" + CLUSTER_KEPT_LINE
+            if plan.get("older"):
+                text += f"\n{pop_import.older_words(plan['older'])} You are asked before it is used."
             if plan.get("renumbered"):
                 text += (f"\nThis POP looks renumbered in {', '.join(plan['renumbered'])}: you are asked before the map "
                          "is updated.")
+            if plan.get("waiting"):
+                text += (f"\n{_plural(len(plan['waiting']), 'barangay waits', 'barangays wait')} for a corrected POP: "
+                         "this one has no rows there, or looks renumbered. The map stays as it is there, and those "
+                         "pages print DRAFT.")
             if plan.get("partial"):
                 text += (f"\n{pop_import.partial_words(plan['partial'])} It may be only part of the town's POP: you are "
                          "asked before the map is updated.")
@@ -645,15 +715,21 @@ class PopImportDialog(QDialog):
     def accept(self):
         """The action button. A POP that looks renumbered asks first (question 9, 8 December), and so does a POP that
         has no rows for barangays with drawn precincts (8 December, afternoon); when both apply, both questions come,
-        one after the other. Cancel, the default of each, leaves this window open and nothing is written.
-        renumbered_ok and partial_ok then say the EO confirmed them."""
+        one after the other. A POP older than the one the map has asks first of all (1.4.0), in EO mode too, and also
+        when only its date is new. Cancel, the default of each, leaves this window open and nothing is written.
+        older_ok, renumbered_ok and partial_ok then say the EO confirmed them."""
         p = self._plan
+        older = p.get("older") if p is not None and not self.check_only else None
+        if older and not confirm_older(self, older, nothing=bool(p.get("nothing")),
+                                       waiting=len(p.get("waiting") or ())):
+            return
         if not self.check_only and p is not None and not p.get("nothing"):
             if p.get("renumbered") and not confirm_renumbered(self, p["renumbered"]):
                 return
             if p.get("partial") and not confirm_partial(self, p["partial"], effects=p.get("partial_effects")):
                 return
             self.renumbered_ok, self.partial_ok = bool(p.get("renumbered")), bool(p.get("partial"))
+        self.older_ok = bool(older)
         super().accept()
 
     def save_problem_list(self, path=None):

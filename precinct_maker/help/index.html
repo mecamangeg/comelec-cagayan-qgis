@@ -25,6 +25,9 @@ code { background-color: #f1f1f1; }
 
 <p><b>Contents:</b>
 <a href="#overview">What COMELEC Cagayan QGIS does</a> &middot;
+<a href="#eo-mode">EO mode and full mode</a> &middot;
+<a href="#eo-steps">The EO's seven steps</a> &middot;
+<a href="#returns">Receive a returned map (provincial office)</a> &middot;
 <a href="#setup">1 Setup</a> &middot;
 <a href="#draw">2 Draw</a> &middot;
 <a href="#voters">3 Voters</a> &middot;
@@ -59,6 +62,105 @@ city/municipal map are under <i>Other maps (for experts)</i></td></tr>
 
 <div class="tip"><b>Opening this panel.</b> Press the toolbar button <b>COMELEC Cagayan QGIS</b> (blue map icon with
 its name), or use <i>Vector › COMELEC Cagayan QGIS › COMELEC Cagayan QGIS</i>. Press the button again to hide the panel.</div>
+
+<a name="eo-mode"></a>
+<h2>EO mode and full mode</h2>
+<p>The add-on has two modes. One file decides which: the provincial office's <b>key file</b>. The line at the top of
+1 Setup always says which mode this computer is in.</p>
+<table>
+<tr><th></th><th>EO mode</th><th>Full mode</th></tr>
+<tr><td>Who</td><td>Every Election Officer. A computer is in EO mode unless a key file is installed.</td>
+<td>The provincial office and EBAD, with a key file from the provincial office.</td></tr>
+<tr><td>What you can change</td><td>Precinct boundaries, the territory description, where a voting center stands,
+and sitio and purok points. Precincts, their numbers and their voters change only through the POP (step 2,
+<i>Update from the POP</i>).</td><td>Everything in this guide.</td></tr>
+<tr><td>What the panel shows</td><td>A status card and seven steps (<a href="#eo-steps">below</a>).</td>
+<td>The five tabs of this guide, 1 Setup to 5 Maps.</td></tr>
+</table>
+<p>In EO mode the town boundary, the barangays and the roads cannot be edited. A change made with QGIS's own tools
+that goes beyond what an EO may change (adding or deleting a precinct, typing a number of voters, renaming a voting
+center) is undone at once, and a message says how to do it the right way.</p>
+<div class="tip"><b>The key file prevents accidents. It is not a lock.</b> Each map file opened in full mode records
+the day, and the provincial office sees it when the map comes back.</div>
+<h3>Install, make or remove a key file</h3>
+<p>The buttons are under the mode line, at the top of 1 Setup (in EO mode: step 1, <i>Open my kit</i>).</p>
+<ul>
+<li><b>Install a key file...</b> (EO mode): choose the file <code>COMELEC_full_mode.key</code> from the provincial
+office. Full mode starts at once.</li>
+<li><b>Make a key file for another computer...</b> (full mode): write the office it is for, for example
+<i>Provincial Election Office of Cagayan</i>, never a person's name; then choose where to save it. Give a key only to
+the provincial office and to EBAD. When the office on a key names EBAD, a barangay that office accepts is recorded as
+<i>EBAD accepted</i>.</li>
+<li><b>Remove this computer's key</b> (full mode): this computer is back in EO mode at once.</li>
+</ul>
+
+<a name="eo-steps"></a>
+<h2>The EO's seven steps (EO mode)</h2>
+<p>In EO mode the panel opens on a <b>status card</b>: your town, the kit's ID, the POP in use and its date, how many
+territories are checked and how many are left, and what is waiting for you. Press <b>Next step</b> to open the step
+that needs you now. Each step has <b>&#9664; Back</b> and <b>Next &#9654;</b>; <b>Status</b> goes back to the
+card.</p>
+<table>
+<tr><th>Step</th><th>What you do</th></tr>
+<tr><td>1 Open my kit</td><td>Press <b>Open my kit...</b> and choose your town's map file
+(<code>&lt;Town&gt;_Precincts.gpkg</code>) in the kit folder. The add-on checks the kit first. It says FIX FIRST
+when the kit cannot be worked on safely: opened from inside its ZIP, in a folder that cannot be written to, in a
+folder that OneDrive copies while you work, or with an add-on older than the kit's. The first time, it keeps a copy
+of the kit as issued, so you can always go back to it.</td></tr>
+<tr><td>2 Update from the POP</td><td>When a newer or corrected POP comes, import it with <b>Import POP</b>. You see
+its date and what will change before anything is written, and a restore point is saved first.
+<b>Go back to a restore point...</b> takes the map back to before the last POP update, to an earlier save, or to the
+kit as issued. The map as it is now is kept as a restore point first.</td></tr>
+<tr><td>3 Review what changed</td><td>One precinct at a time: new in the POP, dropped from it, changed since the
+kit, or a check that no longer holds. <b>Show on the map</b> draws the kit's outline in red, dashed, and the map's in
+blue. For a new precinct, press <b>From one precinct...</b> (it is cut out of one precinct, sized by voters, along the
+streets) or <b>From several precincts...</b>. For a dropped precinct, press <b>Give its land to one precinct...</b>
+(no voters move). Then press <b>Territory checked...</b>.</td></tr>
+<tr><td>4 Adjust boundaries</td><td>Choose a barangay. Move boundaries (the neighbour follows: no gap, no overlap),
+give land, write each territory description, place voting centers and add sitios or puroks.
+<b>Territory checked (click a precinct)...</b> records that a territory is right, and why: it matches the records,
+it was adjusted, it is provisional, or it is referred to the province. <b>Place a voting center...</b> puts a POP
+voting center that has no point yet on the map.</td></tr>
+<tr><td>5 Check</td><td>Run the checks: gaps, overlaps, precincts outside their barangay, missing descriptions, and
+the map against the POP. Over 200 voters is a warning only.</td></tr>
+<tr><td>6 Make the atlas</td><td>As in <a href="#maps">5 Maps</a>. Every page prints the date of the POP it was made
+from. In the precinct atlas, a barangay that waits for a corrected POP prints DRAFT with its own POP date. The
+Chapter 7 map shows no precincts, so it is never marked DRAFT.</td></tr>
+<tr><td>7 Send back</td><td>Press <b>Send back</b>. It makes one ZIP in the kit folder,
+<code>&lt;Town&gt;_return_&lt;date&gt;.zip</code>, with your map file, the atlas and the list of what changed since
+the kit. Send that ZIP to the provincial office. <b>Open the kit folder</b> shows where it is.</td></tr>
+</table>
+<p><b>What comes back.</b> The provincial office answers with a short table that opens in Excel,
+<code>&lt;Town&gt;_reply_&lt;date&gt;.csv</code>. For each barangay it says <i>accepted</i>, <i>sent back</i> with
+the reason, or not decided yet. Fix each barangay that was sent back, mark its territories checked again, and press
+Send back once more. If you change a barangay after it was accepted, the office decides on it again.</p>
+
+<a name="returns"></a>
+<h2>Receive a returned map (provincial office, full mode)</h2>
+<p>Press <b>Receive a returned map...</b> in 1 Setup, under <i>Start a town</i>. Then:</p>
+<ol>
+<li>Choose the EO's return ZIP, and the folder where your kits are (the folder Start all made them in). Press
+<b>Open the return</b>. The add-on unpacks the return into a folder beside the ZIP and opens its map. It compares the
+map with <b>your own copy of the kit</b>, found by the kit's ID, and never with the copy inside the ZIP. Your copy
+must be as you issued it: when you changed the map in the kit's folder since, the kit's ZIP beside it is used, so keep
+the ZIPs. When no such copy is found, the return still opens, without the list of changes, and the window says how to
+find the kit.</li>
+<li>The summary says which kit it is, when it was sent, and whether full mode was used on the map before it came
+back. The list shows each barangay: what changed since the kit, how many of its precincts the EO checked, and your
+decision.</li>
+<li>Choose a barangay. <b>Show on map</b> outlines the barangay in orange, the kit's precincts in red, dashed, and the
+EO's in blue. <b>Accept</b> records <i>Province accepted</i> (<i>EBAD accepted</i> on a computer whose key names
+EBAD). It asks first when the EO did not check every precinct. <b>Send back...</b> asks why; the reason goes to the
+EO. <b>Mark replaced by the newer kit</b> shows only when a newer kit of the same town is in the kits' folder.</li>
+<li>Press <b>Make the reply for the EO</b>. It saves <code>&lt;Town&gt;_reply_&lt;date&gt;.csv</code> beside the
+return: send it to the EO. <b>Open the folder</b> shows where it is.</li>
+</ol>
+<p>Your decisions are kept in your copy of the returned map, never in the EO's file. When the EO changes a barangay and
+sends the map again, that barangay is back on the list to decide. Opening the same return twice opens the same
+folder.</p>
+<div class="tip"><b>Keep Kits_index.csv with the kits.</b> Start all writes <code>Kits_index.csv</code> in its folder:
+one row per kit, with its ID, the day it was issued and what it was made from. Receive a returned map uses it to find
+the kit a return came from.</div>
 
 <a name="setup"></a>
 <h2>Step 1 &mdash; Set up your workspace</h2>
@@ -564,6 +666,9 @@ window says so.</li>
 <li>a row whose PSGC code and name point to <b>two barangays</b>: no new precinct takes its number either. Correct the
 POP, then import it again.</li>
 </ul>
+<p><b>This POP is older than the one the map has.</b> When both dates are known and the file's is the earlier one, the
+preview says so with both dates, and <b>Update the map from this POP</b> asks first: <b>Cancel</b> changes nothing, <b>Use the older
+POP</b> goes on. Choose the newer file if you have it.</p>
 <p><b>This POP looks renumbered.</b> When at least 2 drawn numbers of a barangay are gone from the POP and at least 2
 new ones appear there, and at least half of the barangay's drawn numbers are gone (or when the POP puts at least 2
 drawn numbers in another barangay), the window says so, and <b>Update the map from this POP</b> asks first. The
@@ -1023,6 +1128,14 @@ office computer): the AI looks at the map again and proposes a new plan.</p>
 <p>0215A was locked as final, so nothing changes it. If it must change, right-click 0215A &rsaquo; <b>Unlock...</b>
 and say why; then do the change, and lock it again when it is settled. See
 <a href="#final">Lock a precinct as final</a>.</p>
+<h3>The panel shows a status card and seven steps instead of the five tabs</h3>
+<p>This computer is in EO mode: the provincial office's key file is not installed. See
+<a href="#eo-mode">EO mode and full mode</a> and <a href="#eo-steps">the EO's seven steps</a>.</p>
+<h3>A message says "In EO mode ... That change was undone."</h3>
+<p>In EO mode you change precinct boundaries, territory descriptions, where voting centers stand, and sitios and
+puroks. A change beyond that, made with QGIS's own tools, is undone at once. Precincts, their numbers and their voters
+change only through the POP (step 2, <i>Update from the POP</i>). If the POP itself is wrong, tell the provincial
+office.</p>
 <h3>Where did Describe territories, Checked on the ground and the AI buttons go?</h3>
 <p>Into <b>More &#9662;</b>, beside <b>Review AI proposals</b> in <i>Fine-tune</i>. The right-click menu on the map has
 the same actions for the precinct under the cursor. A group of step 2 that seems empty is folded: click its title.</p>
@@ -1047,7 +1160,7 @@ internet and press <b>Check again</b>.</p>
 
 <a name="about"></a>
 <h2>About</h2>
-<p><b>COMELEC Cagayan QGIS 1.3.0-beta10</b>, precinct mapping assistant for COMELEC field offices.<br>
+<p><b>COMELEC Cagayan QGIS 1.4.0-beta1</b>, precinct mapping assistant for COMELEC field offices.<br>
 Developed by <b>PES Michael Camangeg</b>, Provincial Election Supervisor.<br>
 Built on the COMELEC QGIS Manual (EBAD GIS Core Group). Voting-center icons from the manual's icon pack.<br>
 Legislative districts from Wikipedia's articles on the legislative districts of the Philippines, read 10 December

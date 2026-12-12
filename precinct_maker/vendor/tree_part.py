@@ -1,5 +1,6 @@
 # Copied unchanged (below this line) from .claude/skills/precinct-subdivision/scripts/tree_part.py of the qgis-training
 # repository on 2026-12-07, for territories.py (temporary territories, 1.3.0-beta8). Keep the BSD-3 notice below.
+# One comment was added since: the `nosec` in tree_plans, for plugins.qgis.org's scan.
 """Contiguous first drafts from random spanning trees: a pure-Python port of GerryChain's tree method.
 
 Used by partition.py (`--start tree`, `--recom A B`) and test_partition.py. No QGIS and no networkx: the graph is a
@@ -265,7 +266,7 @@ def tree_plans(g, targets, n=200, seed=7, eps_ladder=EPS_LADDER, fallback=(), ma
     Returns (plans, stats)."""
     if not g.connected(g.nodes):
         raise ValueError("the blocks are not one connected piece")
-    rng = random.Random(seed)
+    rng = random.Random(seed)   # nosec B311 - a seeded draft, not a secret
     parts = sorted(targets)
     plans, used, failed, missed = [], {}, 0, {}
     for i in range(n):

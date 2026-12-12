@@ -27,8 +27,8 @@ from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QCo
                                  QTextBrowser, QToolButton, QVBoxLayout, QWidget, QDialog, QInputDialog, QListWidget,
                                  QMenu, QProgressDialog)
 
-from . import (ai_job, atlas, basemaps, comments, finetune, layouts, locks, pop_import, pop_table, precincts, quick,
-               snapshots, validate, workspace)
+from . import (ai_job, atlas, basemaps, comments, eo_mode, eo_steps, finetune, layouts, locks, pop_import, pop_table,
+               precincts, quick, returns, snapshots, validate, workspace)
 from . import preview   # item 6: the change drawn on the map before approving
 from .tools import drag_tool   # drag a boundary (phase 2, #7)
 from .compat import as_written, bar_text, exec_dialog, layer_filter, log_text, no_geometry_flag, plain_box
@@ -61,12 +61,46 @@ def _wrap(text):
     return lab
 
 
+def _can_save(gpkg):
+    """False when the map file cannot be saved: the file is read-only or its folder cannot be written (SQLite writes
+    its journal beside it), as step 1's checks find (eo_steps.kit_checks). QGIS cannot be asked: once one layer of a
+    read-only GeoPackage is open, it reports the file's other layers as editable (seen on QGIS 4.4)."""
+    if not gpkg:
+        return True
+    return os.access(gpkg, os.W_OK) and eo_steps._writable(os.path.dirname(os.path.abspath(gpkg)))
+
+
 def _button(text, slot, tip=""):
     b = WrapButton(text)
     b.clicked.connect(lambda _checked=False: _guarded(slot, b))
     if tip:
         b.setToolTip(tip)
     return b
+
+
+def pick_key_file(parent):
+    """Install a key file: the file chosen, or "" (the tests replace it)."""
+    from qgis.PyQt.QtWidgets import QFileDialog
+    path, _f = QFileDialog.getOpenFileName(parent, "Install a key file", os.path.expanduser("~"),
+                                           "Key file (*.key);;All files (*)")
+    return path
+
+
+def save_key_file(parent):
+    """Make a key file: where to save it, or "" (the tests replace it)."""
+    from qgis.PyQt.QtWidgets import QFileDialog
+    path, _f = QFileDialog.getSaveFileName(parent, "Make a key file for another computer",
+                                           os.path.join(os.path.expanduser("~"), eo_mode.KEY_NAME),
+                                           "Key file (*.key)")
+    return path
+
+
+# EO mode (1.4.0): the right-click entries the EO keeps; the others change the POP's data, or are the AI's
+EO_MENU = ("Give land to a neighbour", "Describe its territory", "Checked on the ground", "Edit attributes")
+
+
+def _eo_menu(entries):
+    return [(text, target) for text, target in entries if text.startswith(EO_MENU)]
 
 
 def _fill_menu(menu, entries, owner):
@@ -430,6 +464,7 @@ class Reflow(QWidget):
     def __init__(self, items):
         super().__init__()
         self._items = items
+        self._hidden = set()          # EO mode (1.4.0): items not shown, and given no place in the grid
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         # the layout must not pin this widget to its two-column minimum, or it could never drop to one column
@@ -441,8 +476,19 @@ class Reflow(QWidget):
     def columns(self):
         return self._cols
 
+    def hide_items(self, hidden=()):
+        """Hide these items and close up the places they leave (EO mode); () shows every item again."""
+        self._hidden = set(hidden)
+        for w, _full in self._items:
+            w.setVisible(w not in self._hidden)
+        cols, self._cols = self._cols or 2, 0
+        self._place(cols)
+
+    def _shown(self):
+        return [(w, full) for w, full in self._items if w not in self._hidden]
+
     def _two_column_width(self):
-        halves = [w.sizeHint().width() for w, full in self._items if not full]
+        halves = [w.sizeHint().width() for w, full in self._shown() if not full]
         return 2 * max(halves, default=0) + max(self._grid.horizontalSpacing(), 6)
 
     def _place(self, cols):
@@ -452,7 +498,7 @@ class Reflow(QWidget):
         for w, _full in self._items:
             self._grid.removeWidget(w)
         r = c = 0
-        for w, full in self._items:
+        for w, full in self._shown():
             if full:
                 if c:
                     r, c = r + 1, 0
@@ -468,7 +514,7 @@ class Reflow(QWidget):
         self.updateGeometry()
 
     def minimumSizeHint(self):  # noqa: N802 - Qt override: the one-column width
-        width = max((w.minimumSizeHint().width() for w, _full in self._items), default=0)
+        width = max((w.minimumSizeHint().width() for w, _full in self._shown()), default=0)
         return QSize(width, self._grid.minimumSize().height())
 
     def sizeHint(self):  # noqa: N802 - Qt override
@@ -776,7 +822,7 @@ def waiting_proposals(gpkg):
         if not con.execute("select 1 from sqlite_master where type = 'table' and name = ?",
                            (comments.TABLE,)).fetchone():
             return 0
-        return int(con.execute(f"select count(*) from {comments.TABLE} where STATUS = 'proposed'").fetchone()[0])
+        return int(con.execute(f"select count(*) from {comments.TABLE} where STATUS = 'proposed'").fetchone()[0])   # nosec B608
     except sqlite3.Error:
         return None
     finally:
@@ -797,7 +843,7 @@ def pop_stamp(gpkg):
         h = hashlib.sha1(usedforsecurity=False)
         for table in (pop_table.TABLE, workspace.META_TABLE):
             if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone():
-                for row in con.execute(f'select * from "{table}"'):
+                for row in con.execute(f'select * from "{table}"'):   # nosec B608 - a fixed name
                     h.update(repr(row).encode())
             h.update(b"\0")
         return h.hexdigest()
@@ -2120,6 +2166,8 @@ class AiCompanionDialog(QDialog):
 
 
 class PrecinctMakerDock(QgsDockWidget):
+    mode_changed = pyqtSignal(bool)   # EO mode (1.4.0): True when the computer turned to full mode, False to EO mode
+
     def __init__(self, iface, parent=None):
         super().__init__("COMELEC Cagayan QGIS", parent)
         self.setObjectName("PrecinctMakerDock")
@@ -2188,9 +2236,14 @@ class PrecinctMakerDock(QgsDockWidget):
         self.tabs.addTab(self._scroll(self._check_tab()), "4 Check")
         self.tabs.addTab(self._scroll(self._maps_tab()), "5 Maps")
         self.tabs.addTab(self._guide_tab(), "Guide")
+        # EO mode (1.4.0, phase 3): the status card and the seven steps above the pages, the tab bar hidden
+        self.body_layout = outer
+        self.eo_steps = eo_steps.StepsPanel(self)
+        outer.addWidget(self.eo_steps, 0)
         outer.addWidget(self.tabs, 1)
         self.tabs.currentChanged.connect(self._edits_changed)   # the Undo label is current whenever step 2 is shown
         self.tabs.currentChanged.connect(lambda i: i == 3 and self._show_gap_width())
+        self.tabs.currentChanged.connect(lambda i: _guarded(lambda: self.eo_steps.follow_tab(i), self))
         self.setWidget(body)
 
         prj = QgsProject.instance()
@@ -2209,6 +2262,7 @@ class PrecinctMakerDock(QgsDockWidget):
             iface.currentLayerChanged.connect(self._update_mode)   # QGIS's tools: the mode depends on the map
         except (AttributeError, TypeError):
             pass
+        self.apply_mode()
         self.refresh()
 
     # ------------------------------------------------------------------ layout helpers
@@ -2249,17 +2303,133 @@ class PrecinctMakerDock(QgsDockWidget):
         self.show()
         self.raise_()
 
+    # ------------------------------------------------------------------ EO mode and full mode (1.4.0)
+    def _mode_box(self):
+        """The mode line on top of 1 Setup, with the key file's buttons (decision 5, B)."""
+        box = QGroupBox()
+        bv = QVBoxLayout(box)
+        self.eo_mode_line = _wrap("")
+        self.eo_mode_line.setAccessibleName("EO mode or full mode")
+        bv.addWidget(self.eo_mode_line)
+        self.key_install_btn = _button("Install a key file...", self.install_key,
+                                       "The provincial office's key file turns on full mode on this computer")
+        self.key_make_btn = _button("Make a key file for another computer...", self.make_key,
+                                    "A key file turns on full mode on the computer it is installed on. Give it only "
+                                    "to the provincial office and EBAD's QGIS team")
+        self.key_remove_btn = _button("Remove this computer's key", self.remove_key,
+                                      "Back to EO mode on this computer")
+        for b in (self.key_install_btn, self.key_make_btn, self.key_remove_btn):
+            bv.addWidget(b)
+        return box
+
+    def apply_mode(self):
+        """Show the panel for this computer's mode. EO mode hides what makes towns, changes the POP's data by hand,
+        or is the AI's (the plan's list): Start a town and the Setup boxes; Start precincts, Select, Split, Draw by
+        hand; street blocks; the command box; Change number, Merge, Lock, Unlock, Drag a boundary; Comment for the AI
+        and Review AI proposals; Add voting center, Trace road; Renumber; the expert layouts."""
+        full = eo_mode.is_full()
+        key = eo_mode.installed_key()
+        if full:
+            office = f" (key from {html_escape(key['office'])})" if key and key.get("office") else ""
+            self.eo_mode_line.setText(f"<b>Full mode</b>{office}: every tool is on. Each map file opened in full mode "
+                                   "records the day.")
+        else:
+            self.eo_mode_line.setText("<b>EO mode</b>: you move precinct boundaries, write territory descriptions, "
+                                   "place voting centers and add sitios. Precincts, their numbers and voters change "
+                                   "only through Update from the POP (step 2).")
+        self.key_install_btn.setVisible(not full)
+        self.key_make_btn.setVisible(full)
+        self.key_remove_btn.setVisible(full and key is not None)
+        for w in (self.setup_intro, self.start_group, self.setup_manual, self.command_row, self.command_line,
+                  self.pin_legend, self.groups["maps_experts"]):
+            w.setVisible(full)
+        if full:
+            self.command_tip.again()
+        else:
+            self.command_tip.setVisible(False)
+            self.drag_tip.setVisible(False)
+        self.precinct_buttons.hide_items(() if full else
+                                         (self.start_prc_btn, self.select_btn, self.split_btn, self.draw_hand_btn))
+        self.finetune_buttons.hide_items(() if full else
+                                         (self.change_btn, self.merge_btn, self.comment_btn, self.review_btn))
+        self.lines_buttons.hide_items(() if full else (self.add_vc_btn, self.trace_road_btn))
+        self.voters_buttons.hide_items(() if full else (self.renumber_btn,))
+        for act in (self.drag_act, self.lock_act, self.unlock_act, self.ai_send_all, self.ai_settings_btn):
+            act.setVisible(full)
+        self.more_btn.setToolTip("Drag a boundary, Describe territories, Checked on the ground, Lock as final, "
+                                 "History and the AI companion" if full else
+                                 "Describe territories, Checked on the ground, History")
+        brgy = self.brgy.currentData() if self.ws else None
+        self._blocks_update(self.ws.barangays.getFeature(brgy) if brgy is not None else None)
+        self.eo_steps.apply(full)        # EO mode: the status card and the steps; full mode: the tabs
+
+    def _mode_switched(self):
+        """The key file changed: the layers and the panel follow at once."""
+        full = eo_mode.is_full()
+        if self.ws:
+            eo_mode.apply(self.ws)
+        self.apply_mode()
+        self.mode_changed.emit(full)
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text("Full mode is on." if full else
+                                                                          "EO mode is on."))
+
+    def install_key(self):
+        path = pick_key_file(self)
+        if not path:
+            return None
+        try:
+            key = eo_mode.install_key(path)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
+                str(exc) if isinstance(exc, ValueError) else f"The key file could not be installed: {exc.strerror or exc}"))
+            return None
+        self._mode_switched()
+        return key
+
+    def make_key(self):
+        """A key file for another computer (full mode only): the office it is for, then where to save it."""
+        if not eo_mode.is_full():
+            return None
+        office, ok = ask_text(self, "Make a key file", "Which office is this key for? (for example: Provincial "
+                              "Election Office of Cagayan). Write the office, never a person's name.", "Next",
+                              required=True)
+        if not ok or not office.strip():
+            return None
+        path = save_key_file(self)
+        if not path:
+            return None
+        try:
+            eo_mode.make_key(path, office)
+        except OSError as exc:
+            QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
+                f"The key file could not be saved: {exc.strerror or exc}"))
+            return None
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(
+            f"Key file saved: {path}. On the other computer: 1 Setup, Install a key file."))
+        return path
+
+    def remove_key(self):
+        if QMessageBox.question(self, "COMELEC Cagayan QGIS", "Remove this computer's key file? The panel goes back "
+                                "to EO mode at once.") != QMessageBox.StandardButton.Yes:
+            return False
+        eo_mode.remove_key()
+        self._mode_switched()
+        return True
+
     # ------------------------------------------------------------------ tab 1: setup
     def _setup_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(_wrap("Make one <b>workspace</b> (a single GeoPackage file) for your area of responsibility. "
-                          "It copies the barangays of your city/municipality and adds empty layers for precincts, "
-                          "voting centers, sitios/puroks and roads, styled and ready, in EPSG:4326 - WGS 84 as "
-                          "in the COMELEC QGIS Manual."))
+        v.addWidget(self._mode_box())
+        self.setup_intro = _wrap("Make one <b>workspace</b> (a single GeoPackage file) for your area of "
+                                 "responsibility. It copies the barangays of your city/municipality and adds empty "
+                                 "layers for precincts, voting centers, sitios/puroks and roads, styled and ready, in "
+                                 "EPSG:4326 - WGS 84 as in the COMELEC QGIS Manual.")
+        v.addWidget(self.setup_intro)
         v.addWidget(self._help_link("setup"))
 
         st = QGroupBox()   # Start a town (beta8, W1): the first thing in 1 Setup
+        self.start_group = st
         stv = QVBoxLayout(st)
         stv.addWidget(_wrap("<b>Start a town</b>: point me at the folder with your files (barangay map, POP, roads). "
                             "I check them, then make your town's map file with TEMPORARY precinct territories already "
@@ -2280,6 +2450,12 @@ class PrecinctMakerDock(QgsDockWidget):
                                     "changed.")
         self.area_map_btn.setAccessibleName("Province or district map")
         stv.addWidget(self.area_map_btn)
+        # 1.4.0, phase 4: the provincial office opens an EO's returned map, accepts or sends back each barangay
+        self.receive_btn = _button("Receive a returned map...", self.receive_return_clicked,
+                                   "Open an EO's return ZIP (their Send back): what changed since the kit, barangay "
+                                   "by barangay; accept each barangay or send it back with a reason")
+        self.receive_btn.setAccessibleName("Receive a returned map")
+        stv.addWidget(self.receive_btn)
         v.addWidget(st)
 
         # today's boxes, folded (W1): for the PES office and for unusual files
@@ -2449,6 +2625,23 @@ class PrecinctMakerDock(QgsDockWidget):
             unexpected(self)
             return None
 
+    def receive_return_clicked(self):
+        """1 Setup, Receive a returned map... (1.4.0, phase 4; full mode): its window, beside the panel (not modal).
+        Shown again if already open."""
+        try:
+            from .returns_dialog import ReturnDialog
+            old = getattr(self, "return_window", None)
+            if old is not None and not sip.isdeleted(old) and old.isVisible():
+                old.raise_()
+                old.activateWindow()
+                return old
+            self.return_window = ReturnDialog(self)
+            self.return_window.show()
+            return self.return_window
+        except Exception:  # noqa: BLE001 - plain words for the office, the details in the log
+            unexpected(self)
+            return None
+
     def open_started_map(self, files):
         """The wizard's Open my map: the town's own QGIS project, made with its map file (QGIS first asks to save the
         open project; if the EO cancels, nothing changes). Without the project file, the map file is loaded here."""
@@ -2499,6 +2692,12 @@ class PrecinctMakerDock(QgsDockWidget):
         workspace.check_workspace(gpkg)  # a wrong file fails here, before anything in the project changes
         cur = workspace.Workspace.from_project()
         if cur and cur.gpkg and os.path.normcase(os.path.abspath(cur.gpkg)) != os.path.normcase(os.path.abspath(gpkg)):
+            left = returns.unsaved(cur)
+            if left:                                 # replacing the map would drop them without a word
+                QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
+                    f"The map of {cur.citymun or 'another town'} is open and has unsaved changes ({', '.join(left)}). "
+                    "Press Save edits (or Discard) first, then open the other map again."))
+                return
             if QMessageBox.question(self, "COMELEC Cagayan QGIS", as_written(
                 f"This project already holds the workspace of "
                 f"{cur.citymun or 'another town'}.\n\nReplace it with the one you chose? "
@@ -2522,9 +2721,13 @@ class PrecinctMakerDock(QgsDockWidget):
                                                                                      "_PrecinctMap.qgz"))
             if not os.path.exists(path):
                 prj.write(path)
-        self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", bar_text(
-            f"Workspace ready: {ws.citymun}. Next: step 2, Draw."))
-        self.tabs.setCurrentIndex(1)
+        if eo_mode.is_full():
+            self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", bar_text(
+                f"Workspace ready: {ws.citymun}. Next: step 2, Draw."))
+            self.tabs.setCurrentIndex(1)
+        else:                            # EO mode: the status card says what to do next (eo_steps)
+            self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", bar_text(
+                f"Kit open: {ws.citymun}. The panel's Next step says what to do."))
 
     # ------------------------------------------------------------------ tab 2: draw
     def _undo_save_row(self):
@@ -2604,18 +2807,20 @@ class PrecinctMakerDock(QgsDockWidget):
         v.addWidget(g)
 
         g2 = self._group("precincts", "Precincts")
+        self.start_prc_btn = _button("1. Start precincts for this barangay", self.start_brgy,
+                                     "Adds one precinct covering the whole barangay, numbered automatically")
+        self.select_btn = _button("2. Select a precinct", self.tool_select, "Click the precinct you want to split")
+        self.split_btn = _button("3. Split it", self.tool_split,
+                                 "Draw a line across the selected precinct; right-click to finish")
+        self.draw_hand_btn = _button("Draw by hand", lambda: self.tool_add("precincts"),
+                                     "Draw a precinct freehand (new precincts cannot overlap old ones)")
         self.precinct_buttons = Reflow([
-            (_button("1. Start precincts for this barangay", self.start_brgy,
-                     "Adds one precinct covering the whole barangay, numbered automatically"), True),
-            (_button("2. Select a precinct", self.tool_select, "Click the precinct you want to split"), False),
-            (_button("3. Split it", self.tool_split,
-                     "Draw a line across the selected precinct; right-click to finish"), False),
+            (self.start_prc_btn, True), (self.select_btn, False), (self.split_btn, False),
             (_button("Edit attributes", self.tool_identify,
                      "Click a precinct to type its territory, voting center, remarks"), False),
             (_button("Move boundary", self.tool_vertex,
                      "Shared boundaries move together (topological editing is on)"), False),
-            (_button("Draw by hand", lambda: self.tool_add("precincts"),
-                     "Draw a precinct freehand (new precincts cannot overlap old ones)"), False)])
+            (self.draw_hand_btn, False)])
         QVBoxLayout(g2).addWidget(self.precinct_buttons)
         v.addWidget(g2)
 
@@ -2639,10 +2844,16 @@ class PrecinctMakerDock(QgsDockWidget):
         v.addWidget(g5)
 
         g3 = self._group("lines", "Points and lines", fold_when_drawn=True)
-        QVBoxLayout(g3).addWidget(Reflow([
-            (_button("Add voting center", lambda: self.tool_add("voting_centers")), False),
+        self.add_vc_btn = _button("Add voting center", lambda: self.tool_add("voting_centers"))
+        self.move_vc_btn = _button("Move a voting center", self.tool_move_vc,   # EO mode (1.4.0): place it
+                                   "Drag a voting center's point to its building. Its name and its precincts come "
+                                   "from the POP and do not change")
+        self.trace_road_btn = _button("Trace road / street", lambda: self.tool_add("roads"))
+        self.lines_buttons = Reflow([
+            (self.add_vc_btn, False), (self.move_vc_btn, False),
             (_button("Add sitio / purok", lambda: self.tool_add("places")), False),
-            (_button("Trace road / street", lambda: self.tool_add("roads")), False)]))
+            (self.trace_road_btn, False)])
+        QVBoxLayout(g3).addWidget(self.lines_buttons)
         v.addWidget(g3)
 
         g4 = self._group("basemap", "Basemap", fold_when_drawn=True)
@@ -2839,9 +3050,10 @@ class PrecinctMakerDock(QgsDockWidget):
             uses = False
         name = html.escape(precincts._txt(f["BRGY"])) if f is not None else ""
         self.blocks_state.setText(f"<b>{name} uses street blocks</b>: land moves in whole blocks.")
-        self.blocks_line.setVisible(uses)
-        self.blocks_tip.setVisible(uses and not tip_seen("blocks"))
-        self.blocks_make_row.setVisible(f is not None and not uses)
+        full = eo_mode.is_full()                   # EO mode (1.4.0): street blocks are the office's
+        self.blocks_line.setVisible(full and uses)
+        self.blocks_tip.setVisible(full and uses and not tip_seen("blocks"))
+        self.blocks_make_row.setVisible(full and f is not None and not uses)
 
     def _blocks_ask(self, plan, action, why=""):
         """Show what will happen and ask once; the button names the action. True when the EO goes ahead. `why`: a
@@ -3103,7 +3315,7 @@ class PrecinctMakerDock(QgsDockWidget):
                                 "Open the workspace again (step 1).")
             return None
         self.iface.setActiveLayer(lyr)
-        if not lyr.isEditable() and not lyr.startEditing():
+        if not lyr.isEditable() and not (_can_save(self.ws.gpkg) and lyr.startEditing()):
             QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
                 f"'{lyr.name()}' cannot be edited. The workspace file may be "
                 "read-only (for example still inside the ZIP) or open in another program."))
@@ -3483,14 +3695,22 @@ class PrecinctMakerDock(QgsDockWidget):
             return
         pt = event.mapPoint()
         menu.addSeparator()
+        full = eo_mode.is_full()
         try:
-            title, entries = self._menu_entries(pt)
+            if full:
+                title, entries = self._menu_entries(pt)
+            else:                    # EO mode (1.4.0): no AI pins, and only the EO's own actions
+                g, tol = self._pick_at(pt)
+                title, entries = self._element_entries(g, tol)
+                entries = _eo_menu(entries)
         except Exception:  # noqa: BLE001 - the actions help; they must never break QGIS's own right-click menu
             QgsMessageLog.logMessage(log_text(traceback.format_exc()), LOG_TAG, Qgis.MessageLevel.Warning)
             title, entries = None, []
-        if title:
+        if title and (full or entries):
             menu.addAction(title).setEnabled(False)   # what the actions below are about
         _fill_menu(menu, entries, self)
+        if not full:
+            return
         act = menu.addAction("Comment for the AI on this...")
         act.triggered.connect(lambda _c=False, p=pt: _guarded(lambda: self._comment_at(p), self))
 
@@ -4443,6 +4663,11 @@ class PrecinctMakerDock(QgsDockWidget):
         if self._edit(role):
             self.iface.actionAddFeature().trigger()
 
+    def tool_move_vc(self):
+        """Move a voting center (1.4.0): QGIS's vertex tool on the voting centers; in EO mode only the point moves."""
+        if self._edit("voting_centers"):
+            self.iface.actionVertexTool().trigger()
+
     # ------------------------------------------------------------------ the map mode (Part 3A, 6)
     def _set_tool(self, tool, key, **names):
         """Put one of the panel's own map tools on; the mode line and the hint by the cursor say what a click does.
@@ -4745,7 +4970,7 @@ class PrecinctMakerDock(QgsDockWidget):
             try:
                 w.reload()
             except Exception:  # noqa: BLE001 - History helps; it must never break the panel
-                pass
+                pass   # nosec B110
 
     @staticmethod
     def _short(text, n=40):
@@ -4776,10 +5001,12 @@ class PrecinctMakerDock(QgsDockWidget):
         self.check_pop_btn = _button("Check POP file...", self.check_pop,
                                      "Read a POP file and say what is wrong with it, row by row. Changes nothing.")
         self.check_pop_btn.setAccessibleName("Check POP file")
-        v.addWidget(Reflow([(self.check_pop_btn, True),
-                            (_button("Import POP (CSV / Excel)...", self.import_pop), False),
-                            (_button("Renumber precincts...", self.renumber), False),
-                            (_button("Recompute barangay and voting center totals", self.totals), True)]))
+        self.renumber_btn = _button("Renumber precincts...", self.renumber)
+        self.voters_buttons = Reflow([(self.check_pop_btn, True),
+                                      (_button("Import POP (CSV / Excel)...", self.import_pop), False),
+                                      (self.renumber_btn, False),
+                                      (_button("Recompute barangay and voting center totals", self.totals), True)])
+        v.addWidget(self.voters_buttons)
         self.pop_status = _wrap("")
         self.pop_status.setAccessibleName("POP in this town")
         v.addWidget(self.pop_status)
@@ -5012,7 +5239,8 @@ class PrecinctMakerDock(QgsDockWidget):
         try:
             with Busy():   # one Undo step: every precinct and the POP as they were (quick.import_pop)
                 rep = quick.import_pop(self.ws, dlg.path(), dlg.mapping(), set_order=dlg.use_order.isChecked(),
-                                       plan=dlg.plan(), renumbered_ok=dlg.renumbered_ok, partial_ok=dlg.partial_ok)
+                                       plan=dlg.plan(), renumbered_ok=dlg.renumbered_ok, partial_ok=dlg.partial_ok,
+                                       older_ok=dlg.older_ok)
         except pop_import.PopRefused as exc:   # our own words: the map changed since the preview, another town's POP
             QMessageBox.information(self, "COMELEC Cagayan QGIS", as_written(str(exc)))
             return
@@ -5699,6 +5927,10 @@ class PrecinctMakerDock(QgsDockWidget):
             return None
         finally:
             dlg.close()
+        try:                                     # Send back (1.4.0) tells an atlas older than the last change
+            returns.note_atlas(self.ws, res.path)
+        except Exception:  # noqa: BLE001 - a record never stops the atlas
+            QgsMessageLog.logMessage(log_text(traceback.format_exc()), LOG_TAG, Qgis.MessageLevel.Warning)
         # no file name here: a name has no spaces to wrap at, and would widen the panel (the done window shows it)
         draft = f", {len(res.draft_names)} marked DRAFT" if res.draft_names else ""
         self._atlas_mark(f"Made at {time.strftime('%H:%M')}: {res.pages} page{'s' if res.pages != 1 else ''}{draft}, "
@@ -5893,6 +6125,7 @@ class PrecinctMakerDock(QgsDockWidget):
         reset_tips()
         for tip in (self.undo_tip, self.command_tip, self.more_tip, self.pop_tip, self.atlas_tip):
             tip.again()
+        self.apply_mode()                           # EO mode: the command box's tip stays hidden
         QgsSettings().remove(GROUP_STATE.rstrip("/"))
         self._fold_groups(bool(self.ws and self.ws.precincts.featureCount() > 0))
         self._brgy_changed()                        # the street-blocks tip, where a barangay uses them (phase 2)
@@ -5925,8 +6158,10 @@ class PrecinctMakerDock(QgsDockWidget):
         self._update_edit_state()
         self._update_review_count()
         if not self.ws:
-            self.status.setText("No workspace in this project. Start with <b>1 Setup</b>.")
+            self.status.setText("No workspace in this project. Start with <b>1 Setup</b>." if eo_mode.is_full() else
+                                "No kit open.")
             self.attention.fill([])
+            self.eo_steps.refresh(changed)
             return
         workspace.activate(self.ws)
         self._watch_locks()
@@ -5953,6 +6188,7 @@ class PrecinctMakerDock(QgsDockWidget):
         self._fill_atlas_scope()
         self._atlas_stale_check()
         self._update_mode()   # a workspace opened or closed: QGIS's tools on its maps are modes, or no longer
+        self.eo_steps.refresh(changed)   # EO mode: the status card or the step follows
 
     def closeEvent(self, event):  # noqa: N802 - Qt override
         if self.ws:

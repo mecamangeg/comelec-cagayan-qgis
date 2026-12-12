@@ -8,6 +8,7 @@ import datetime
 import math
 import os
 import re
+import urllib.parse
 
 from osgeo import ogr, osr
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeatureRequest,
@@ -21,7 +22,7 @@ ROLE_KEY = "precinct_maker/role"
 # complete and behaves exactly as before; when the file has them, they are loaded with it.
 OPTIONAL_ROLES = ("blocks",)
 META_TABLE = "precinct_maker_meta"
-PLUGIN_VERSION = "1.3.0-beta10"
+PLUGIN_VERSION = "1.4.0-beta1"
 STORAGE_EPSG = 4326  # the COMELEC QGIS Manual / instructor standard
 
 ogr.UseExceptions()
@@ -77,6 +78,14 @@ def _create_gpkg(path, epsg, rows, meta):
     ds = None
 
 
+def ro_uri(path):
+    """A file's SQLite address, to open it read-only: sqlite3.connect(ro_uri(path), uri=True). The path is escaped: as
+    it stands, a "#", "?" or "%" in a folder's name ends or changes the path, and SQLite then opens another file, or
+    makes an empty one. A drive (C:\\...) and a network folder (\\\\server\\share) work too."""
+    p = os.path.abspath(path).replace(os.sep, "/")
+    return "file://" + ("" if p.startswith("/") else "/") + urllib.parse.quote(p, safe="/:") + "?mode=ro"
+
+
 def read_meta(gpkg):
     """Read the key/value table through QGIS (same connection pool as the map layers)."""
     lyr = QgsVectorLayer(f"{gpkg}|layername={META_TABLE}", "meta", "ogr")
@@ -92,27 +101,36 @@ def write_meta(gpkg, **kv):
     Renumber precincts puts back the POP record from before it (pop_import.put_back_record)."""
     ds = ogr.Open(gpkg, 1)
     try:
-        lyr = ds.GetLayerByName(META_TABLE) if ds is not None else None
-        if lyr is None:
+        if ds is None or ds.GetLayerByName(META_TABLE) is None:
             raise ValueError(f"{os.path.basename(gpkg)} has no {META_TABLE} table")
-        have = {}
-        for f in lyr:
-            have.setdefault(f.GetField("key"), f.GetFID())
-        lyr.StartTransaction()
-        for key, value in kv.items():
-            text = "" if value is None else str(value)
-            if key in have:
-                f = lyr.GetFeature(have[key])
-                f.SetField("value", text)
-                lyr.SetFeature(f)
-            else:
-                f = ogr.Feature(lyr.GetLayerDefn())
-                f.SetField("key", key)
-                f.SetField("value", text)
-                lyr.CreateFeature(f)
-        lyr.CommitTransaction()
+        ds.StartTransaction()
+        try:
+            set_meta(ds, **kv)
+            ds.CommitTransaction()
+        except Exception:
+            ds.RollbackTransaction()
+            raise
     finally:
         ds = None
+
+
+def set_meta(ds, **kv):
+    """write_meta in a map file that is open already (an ogr dataset), as part of the caller's transaction."""
+    lyr = ds.GetLayerByName(META_TABLE)
+    have = {}
+    for f in lyr:
+        have.setdefault(f.GetField("key"), f.GetFID())
+    for key, value in kv.items():
+        text = "" if value is None else str(value)
+        if key in have:
+            f = lyr.GetFeature(have[key])
+            f.SetField("value", text)
+            lyr.SetFeature(f)
+        else:
+            f = ogr.Feature(lyr.GetLayerDefn())
+            f.SetField("key", key)
+            f.SetField("value", text)
+            lyr.CreateFeature(f)
 
 
 def build_workspace(src_layer, mapping, citymun_value, out_dir, district="", feedback=None, prov_value=None,
@@ -391,9 +409,35 @@ def unload_workspace(ws, project=None):
             g.parent().removeChildNode(g)
 
 
+def upgrade(ws):
+    """The map-file upgrade of 1.4.0, when a file made earlier is opened: the stored POP's POP_DATE column (filled with
+    the date the information table records for it) and the precinct_stages table (the locks and "Checked on the
+    ground" remarks read in: locks.add_stages). Nothing is deleted or renamed, so 1.2.2 and 1.3.0 still open the file.
+    A file that cannot be written (opened from inside a ZIP, read-only) is left as it is. Returns what was added."""
+    from . import locks, pop_table
+    added = []
+    if not ws.gpkg or not os.path.exists(ws.gpkg) or not os.access(ws.gpkg, os.W_OK):
+        return added
+    if pop_table.add_date_column(ws.gpkg, read_meta(ws.gpkg).get("pop_date") or ""):
+        added.append("pop_precincts.POP_DATE")
+    if locks.add_stages(ws):
+        added.append(locks.STAGES)
+    return added
+
+
 def activate(ws, project=None):
     """Runtime hooks that live only while the plugin runs (re-attached when a project is opened).
-    project: the project the workspace is loaded in (default: the open one)."""
+    project: the project the workspace is loaded in (default: the open one). EO mode's guards go on last, and always:
+    also when a step before them failed (the failure still goes to the caller)."""
+    from . import eo_mode
+    try:
+        _activate(ws, project)
+    finally:
+        # EO mode (1.4.0): the layers the EO never changes are read-only; precincts and voting centers are guarded
+        eo_mode.apply(ws)
+
+
+def _activate(ws, project):
     from .compat import set_split_policy
     from .precincts import attach_number_guard
     # Projects saved by an earlier version may still say "default value": that renumbers the ORIGINAL part
@@ -411,6 +455,18 @@ def activate(ws, project=None):
     from . import voting_centers
     voting_centers.refresh(ws, project=project)
     voting_centers.watch(ws, project=project)
+    # 1.4.0: a kit's file as issued is copied once, before anything changes it ("back to the kit as issued"); a file
+    # made earlier gets the POP_DATE column and the stages table (nothing deleted); in EO mode a save first keeps the
+    # file as it was (a restore point)
+    from . import snapshots
+    for what, step in (("copied as issued", snapshots.keep_as_issued), ("upgraded for 1.4.0", upgrade),
+                       ("watched for restore points", snapshots.watch_saves)):
+        try:
+            step(ws)
+        except Exception as exc:  # noqa: BLE001 - the file stays as it was; the map still opens
+            from qgis.core import Qgis, QgsMessageLog
+            QgsMessageLog.logMessage(log_text(f"The map file could not be {what}: {exc}"),
+                                     "COMELEC Cagayan QGIS", Qgis.MessageLevel.Warning)
 
 
 def configure_editing(project, ws):

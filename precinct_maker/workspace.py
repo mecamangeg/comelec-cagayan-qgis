@@ -22,7 +22,7 @@ ROLE_KEY = "precinct_maker/role"
 # complete and behaves exactly as before; when the file has them, they are loaded with it.
 OPTIONAL_ROLES = ("blocks",)
 META_TABLE = "precinct_maker_meta"
-PLUGIN_VERSION = "1.4.0-beta1"
+PLUGIN_VERSION = "1.5.0-beta2"
 STORAGE_EPSG = 4326  # the COMELEC QGIS Manual / instructor standard
 
 ogr.UseExceptions()

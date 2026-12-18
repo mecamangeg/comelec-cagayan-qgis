@@ -15,10 +15,11 @@ from qgis.core import (Qgis, QgsCoordinateTransform, QgsFeature, QgsFeatureReque
                        QgsVectorLayer, QgsWkbTypes)
 from qgis.gui import (QgsCollapsibleGroupBox, QgsDockWidget, QgsFieldComboBox, QgsFileWidget, QgsMapLayerComboBox,
                       QgsMapTool,
-                      QgsMapToolEmitPoint, QgsMapToolIdentifyFeature, QgsMessageBar, QgsRubberBand)
+                      QgsMapToolEmitPoint, QgsMapToolIdentifyFeature, QgsMapToolPan, QgsMapToolZoom, QgsMessageBar,
+                      QgsRubberBand)
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QEvent, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QCursor, QDesktopServices, QFont, QPalette
+from qgis.PyQt.QtCore import QEvent, QPoint, QRect, QSize, QStringListModel, Qt, QTimer, QUrl, pyqtSignal
+from qgis.PyQt.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QKeySequence, QPalette
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDoubleSpinBox,
                                  QFormLayout, QFrame, QGridLayout, QLayout,
                                  QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar,
@@ -28,13 +29,16 @@ from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QCo
                                  QMenu, QProgressDialog)
 
 from . import (ai_job, atlas, basemaps, comments, eo_mode, eo_steps, finetune, layouts, locks, pop_import, pop_table,
-               precincts, quick, returns, snapshots, validate, workspace)
+               precincts, quick, returns, schema, snapshots, validate, workspace)
 from . import preview   # item 6: the change drawn on the map before approving
 from .tools import drag_tool   # drag a boundary (phase 2, #7)
-from .compat import as_written, bar_text, exec_dialog, layer_filter, log_text, no_geometry_flag, plain_box
-from .dialogs import (AtlasCheckDialog, AtlasDoneDialog, ChooseBarangaysDialog, PopImportDialog, RenumberDialog,
-                      ReportDialog, VoteCenterDialog, atlas_question, CLUSTER_KEPT_LINE, DRAW_HINT, NOTHING_LINE,
-                      STILL_HINT)
+from .tools import adjust_tool  # adjust boundary (1.5.0): anchor and bend points
+from .tools import point_tool   # move a voting center (1.5.0-beta2): a drag, saved at once
+from .compat import (QShortcut, as_written, bar_text, exec_dialog, layer_filter, log_text, log_warning,
+                     no_geometry_flag, plain_box, roll_back)
+from .dialogs import (AtlasCheckDialog, AtlasDoneDialog, ChooseBarangaysDialog, FitTable, PopImportDialog,
+                      RenumberDialog, ReportDialog, VoteCenterDialog, atlas_question, CLUSTER_KEPT_LINE, DRAW_HINT,
+                      NOTHING_LINE, STILL_HINT)
 from . import voting_centers
 from .inputs import GUESS   # the Setup tab's field guesses, shared with the folder scan (beta8)
 
@@ -96,7 +100,8 @@ def save_key_file(parent):
 
 
 # EO mode (1.4.0): the right-click entries the EO keeps; the others change the POP's data, or are the AI's
-EO_MENU = ("Give land to a neighbour", "Describe its territory", "Checked on the ground", "Edit attributes")
+EO_MENU = ("Give land to a neighbour", "Adjust its boundary", "Describe its territory", "Checked on the ground",
+           "Edit attributes")
 
 
 def _eo_menu(entries):
@@ -199,6 +204,46 @@ def ask_text(parent, title, label, ok_text, tick="", required=False):
     return dlg.textValue(), ok
 
 
+def ask_place(parent, where):
+    """A new sitio or purok (1.5.0-beta2, EO mode): its name and its type in one small box. The type follows the name's
+    first word ("Purok 5" -> Purok) until it is chosen from the list. Returns (name, type, ok); the tests replace it."""
+    from qgis.PyQt.QtWidgets import QDialogButtonBox
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Add a sitio / purok")
+    name, kind = QLineEdit(), QComboBox()
+    name.setAccessibleName("Name of the sitio or purok")
+    name.setPlaceholderText("For example: Purok 5, Sitio Centro")
+    kind.setAccessibleName("Type")
+    kind.addItems(schema.PLACE_TYPES)
+    words = {k.split()[0].lower(): k for k in schema.PLACE_TYPES}
+    words["village"] = "Subdivision / Village"
+    chosen = []
+    kind.activated.connect(lambda _i: chosen.append(True))
+
+    def follow(text):
+        first = text.strip().split(" ")[0].lower() if text.strip() else ""
+        if first in words and not chosen:
+            kind.setCurrentText(words[first])
+    name.textChanged.connect(follow)
+    form = QFormLayout()
+    form.addRow("Name", name)
+    form.addRow("Type", kind)
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel(as_written(f"A new place in {where}, where you clicked.")))
+    lay.addLayout(form)
+    box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    ok_btn = box.button(QDialogButtonBox.StandardButton.Ok)
+    ok_btn.setText("Add it")
+    ok_btn.setEnabled(False)
+    name.textChanged.connect(lambda t: ok_btn.setEnabled(bool(t.strip())))
+    box.accepted.connect(dlg.accept)
+    box.rejected.connect(dlg.reject)
+    lay.addWidget(box)
+    name.setFocus()
+    ok = bool(exec_dialog(dlg))
+    return name.text().strip(), kind.currentText(), ok
+
+
 def ask_reason(parent, title, text, ok_text):
     """An optional reason in one short box (Reject... in Review and on a pin, plan #5): the question above it wraps,
     so a long proposal still fits a 1366x768 laptop; the button is named after the action. Enter presses it, Esc
@@ -234,15 +279,13 @@ def ask_reason(parent, title, text, ok_text):
 # one-time tips about the new features (Part 3A, 10): shown until the EO presses "Got it" or uses the feature;
 # "Show the tips again" in the Guide tab brings them back (for a training or a trial)
 TIPS = {
-    "undo": ("Undo", "<b>New: one Undo for every change</b> (drawing, buttons, typed commands, approved AI "
-                     "proposals). Its label says what it will undo; a saved change asks first."),
+    # the tool strip (1.5.0-beta2): under the icons, until Got it or the first H
+    "strip": ("tools", "<b>New: the tools are icons.</b> Point at one to see what it does. Press <b>H</b> to move the "
+                       "map, and <b>H</b> again to go back to your tool."),
     "command": ("command box", "<b>New: type what you want</b>, e.g. <i>merge 214A 215A</i>. The line under the box "
                                "says what will happen before you press the button; <b>?</b> lists every command."),
     "comment": ("comment window", "<b>New: one window.</b> If your text is a clear command, you can do it now; "
                                   "anything else goes to the AI as a comment."),
-    "more": ("More menu", "<b>New: five buttons and More ▾.</b> Describe territories, Checked on the ground, Lock "
-                          "as final, History and the AI companion are under <b>More ▾</b>. Click a group's title "
-                          "to fold it away."),
 }
 TIPS["pop"] = ("POP check", "<b>New: Check POP file, then see what will change.</b> Check POP file reads a file and "
                             "says GOOD TO USE, CAN BE USED or CANNOT BE USED YET, with the row of each problem. Import "
@@ -262,6 +305,12 @@ TIPS["drag"] = ("drag a boundary", "<b>New: drag a boundary</b> in three steps: 
                                    "release. The cursor becomes a two-way arrow on the line between two precincts; "
                                    "each street block you pass changes side. Right-click or Esc cancels; Undo "
                                    "reverses it.")
+# adjust boundary (1.5.0): shown at the top of step 2 the first time the tool is on, until it is used or Got it
+TIPS["adjust"] = ("adjust boundary", "<b>New: Adjust boundary.</b> Pick a precinct; its boundary shows its points. "
+                                     "<b>Anchor points</b> (blue squares) can be moved but not removed. <b>Bend "
+                                     "points</b> (white dots) bend a side: click a side to add one, right-click one to "
+                                     "remove it. Drag a point: green land is gained, red land is given. Undo reverses "
+                                     "it.")
 
 
 def tip_seen(key):
@@ -275,11 +324,12 @@ def reset_tips():
 
 
 class Tip(QFrame):
-    """A one-time tip in a light-blue box with a "Got it" button."""
+    """A one-time tip in a light-blue box with a "Got it" button. It waits while Clean view hides the words."""
 
     def __init__(self, key, parent=None):
         super().__init__(parent)
         self.key = key
+        self._wanted, self._quiet = not tip_seen(key), False
         name, text = TIPS[key]
         self.setObjectName("Tip")
         self.setFrameShape(QFrame.Shape.StyledPanel)
@@ -293,7 +343,9 @@ class Tip(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
         lay.addWidget(SpillRow(self.label, self.got))   # Got it under the text on a narrow panel
-        self.setVisible(not tip_seen(key))
+        if not self._wanted:
+            super().setVisible(False)     # a wanted tip shows with its panel: shown here, it would be a window of its
+                                          # own, and Qt hides that (setVisible) as it goes into the panel
 
     def done(self, *_):
         QgsSettings().setValue(TIP_GROUP + self.key, True)
@@ -301,6 +353,15 @@ class Tip(QFrame):
 
     def again(self):
         self.setVisible(not tip_seen(self.key))
+
+    def setVisible(self, on):  # noqa: N802 - Qt override
+        self._wanted = bool(on)
+        super().setVisible(self._wanted and not self._quiet)
+
+    def set_quiet(self, quiet):
+        """Clean view is on (True) or off."""
+        self._quiet = quiet
+        self.setVisible(self._wanted)
 
 
 # Needs your attention (the owner's decision of 8 December, question 8): what each entry says, by kind
@@ -333,7 +394,7 @@ class AttentionList(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # the rows wrap instead
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)   # never taller; less if it must
         self._width = -1
 
     def cap(self):
@@ -346,8 +407,9 @@ class AttentionList(QScrollArea):
             h = w.heightForWidth(width) if w.hasHeightForWidth() and width > 0 else w.sizeHint().height()
         return QSize(super().sizeHint().width(), min(self.cap(), max(h, 0)) + 2 * self.frameWidth())
 
-    def minimumSizeHint(self):  # noqa: N802 - Qt override: the height is the size hint's, the width the rows'
-        return QSize(super().minimumSizeHint().width(), self.sizeHint().height())
+    def minimumSizeHint(self):  # noqa: N802 - Qt override: the width is the rows'; on a short screen two lines do
+        least = 2 * self.fontMetrics().lineSpacing() + 2 * self.frameWidth()
+        return QSize(super().minimumSizeHint().width(), min(self.sizeHint().height(), least))
 
     def resizeEvent(self, event):  # noqa: N802 - Qt override: narrower rows are taller
         super().resizeEvent(event)
@@ -736,8 +798,259 @@ class WrapButton(QPushButton):
         painter.drawControl(QStyle.ControlElement.CE_PushButton, opt)
 
 
-# step 2's groups fold away (U6): the EO's choice per group is a QGIS setting, remembered per QGIS profile
+# ---------------------------------------------------------------------- the tool strip (1.5.0-beta2)
+# Every tool is an icon at the top of the panel, the same in every step (docs/panel-redesign/README.md). QGIS's icons
+# are drawn for a light toolbar, so the strip is light whatever the computer's theme.
+ICONS = os.path.join(HERE, "icons")
+QGIS_ICONS = ":/images/themes/default/"
+ICON_PX, CELL_PX = 22, 28                         # EO mode's icons then fit on one row of a 370 px panel
+NAMES_SETTING = "precinct_maker/names_under_icons"
+STRIP_STYLE = ("QFrame#ToolStrip { background: #f3f5f8; border: 1px solid #c3ccd6; border-radius: 4px; } "
+               "QFrame#ToolStrip QToolButton { border: 1px solid transparent; border-radius: 3px; padding: 1px; "
+               "color: #1b1b1b; } "
+               "QFrame#ToolStrip QToolButton:disabled { color: #8a8a8a; } "
+               "QFrame#ToolStrip QToolButton:hover { background: #e2ebf6; border-color: #9bb5d6; } "
+               "QFrame#ToolStrip QToolButton:focus { border-color: #2f6db5; } "
+               "QFrame#ToolStrip QToolButton:checked { background: #cddff4; border-color: #2f6db5; } "
+               "QFrame#ToolStrip QToolButton::menu-indicator { image: none; width: 0px; } "   # their label has the ▾
+               "QFrame#ToolSep { color: #c3ccd6; }")
+
+
+def hint_html(title, words, key=""):
+    """What shows on pointing at an icon: its name, its key, what it does. The words may hold a precinct's number or a
+    barangay's name from the file: shown as written."""
+    key = f" &nbsp;<span style='color:#555555'>key <b>{html.escape(key)}</b></span>" if key else ""
+    return f"<b>{html.escape(title)}</b>{key}<br>{html.escape(words)}"
+
+
+class Flow(QLayout):
+    """Widgets left to right, onto the next row where the panel is too narrow for one row (Qt has no such layout)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items = []
+        self.setSpacing(0)                        # each icon has its own edge
+        self.setContentsMargins(2, 2, 2, 2)
+
+    def addItem(self, item):  # noqa: N802 - Qt override
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):  # noqa: N802 - Qt override
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):  # noqa: N802 - Qt override
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def hasHeightForWidth(self):  # noqa: N802 - Qt override
+        return True
+
+    def heightForWidth(self, width):  # noqa: N802 - Qt override
+        return self._place(QRect(0, 0, width, 0), move=False)
+
+    def setGeometry(self, rect):  # noqa: N802 - Qt override
+        super().setGeometry(rect)
+        self._place(rect)
+
+    def minimumSize(self):  # noqa: N802 - Qt override: one icon on each row, the widest
+        m, size = self.contentsMargins(), QSize()
+        for it in self._items:
+            if not it.isEmpty():                  # empty: hidden
+                size = size.expandedTo(it.minimumSize())
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def sizeHint(self):  # noqa: N802 - Qt override
+        return self.minimumSize()
+
+    def _place(self, rect, move=True):
+        """Put every widget in its place (move=False: only work it out). Returns the height they take."""
+        r = rect.marginsRemoved(self.contentsMargins())
+        x, y, row = r.x(), r.y(), 0
+        for it in self._items:
+            if it.isEmpty():
+                continue
+            size = it.sizeHint()
+            if row and x + size.width() > r.right() + 1:
+                x, y, row = r.x(), y + row, 0
+            if move:
+                it.setGeometry(QRect(QPoint(x, y), size))
+            x, row = x + size.width(), max(row, size.height())
+        return y + row - rect.y() + self.contentsMargins().bottom()
+
+
+class ToolIcon(QToolButton):
+    """One tool of the strip. text() is what the button says in full, as the button it took the place of did ("Undo:
+    merge 0214A into 0215A"); Qt draws `short`, and only with names under the icons. A press does not mark the icon:
+    the tool that is on does (mark)."""
+
+    def __init__(self, icon, name, text, short, press, tool=True):
+        super().__init__()
+        super().setText(short)
+        self.setText(text)
+        self.setIcon(QIcon(icon))
+        self.setIconSize(QSize(ICON_PX, ICON_PX))
+        self.setFixedSize(CELL_PX, CELL_PX)
+        self.setAutoRaise(True)
+        self.setCheckable(tool)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)   # the Tab key reaches it; a click leaves the keys where they are
+        self.setAccessibleName(name)
+        self._marking = False
+        self.clicked.connect(lambda _c=False: press())
+        self.toggled.connect(self._toggled)
+
+    def setText(self, text):  # noqa: N802 - the words in full; what Qt draws stays
+        self._words = text
+
+    def text(self):
+        return self._words
+
+    def drawn_width(self):
+        """How wide the words are that Qt draws (the name under the icon, or the menu button's)."""
+        return max(self.fontMetrics().horizontalAdvance(line) for line in super().text().split("\n"))
+
+    def hint(self, title, words, key=""):
+        self.setToolTip(hint_html(title, words, key))
+        self.setAccessibleDescription(words if self.accessibleName().startswith(title) else f"{title}. {words}")
+
+    def nextCheckState(self):  # noqa: N802 - Qt override: a click does not mark it
+        pass
+
+    def mark(self, on):
+        self._marking = True
+        self.setChecked(on)
+        self._marking = False
+
+    def _toggled(self, on):
+        """Qt's accessible "Toggle" (screen readers, the GUI tests) marks the icon without a click: a press."""
+        if not self._marking:
+            self.mark(not on)
+            self.click()
+
+
+class ToolStrip(QFrame):
+    """The panel's tools as icons, in one fixed order; `icons` holds them by key."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("ToolStrip")
+        self.setStyleSheet(STRIP_STYLE)
+        self.setPalette(QPalette(QColor("#f3f5f8")))
+        self.icons, self._seps = {}, []
+        self._flow = Flow(self)
+
+    def add(self, *widgets):
+        """The next widgets of the row; "|" is a thin line between two groups of tools."""
+        for w in widgets:
+            if w == "|":
+                w = QFrame()
+                w.setObjectName("ToolSep")
+                w.setFrameShape(QFrame.Shape.VLine)
+                w.setFixedSize(3, CELL_PX)
+                self._seps.append(w)
+            self._flow.addWidget(w)
+
+    def mark(self, key):
+        """Mark the icon of the tool that is on ("" = none of them; "vc": the voting center's, in either mode)."""
+        for k, b in self.icons.items():
+            if b.isCheckable():
+                b.mark(k == key or (key == "vc" and k in ("add_vc", "move_vc")))
+
+    def show_names(self, on):
+        """Names under the icons, for anyone who prefers words: a little smaller than the panel's, and every icon as
+        wide as the widest name."""
+        icons = self.icons.values()
+        font = QFont(self.font())
+        if on and font.pointSizeF() > 8:          # a font given in pixels has no point size (-1)
+            font.setPointSizeF(max(8, font.pointSizeF() * 0.85))
+        for b in icons:
+            b.setFont(font)
+            b.ensurePolished()
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon if on else
+                                 Qt.ToolButtonStyle.ToolButtonIconOnly)
+        cell = QSize(CELL_PX, CELL_PX)
+        if on:
+            cell = QSize(max(b.drawn_width() for b in icons) + 8, max(b.sizeHint().height() for b in icons))
+        for b in icons:
+            b.setFixedSize(cell)
+        for sep in self._seps:
+            sep.setVisible(not on)
+
+
+class GiveWayLayout(QVBoxLayout):
+    """A column whose parts stay whole when it is too short for them: only the parts that scroll (`scrolls`) give way, the
+    tallest first. Qt's own layout takes from the tallest part, whichever it is, so words and buttons were cut off."""
+    scrolls = ()
+
+    def _make_room(self, parts, height, gap):
+        """A chance to change the parts' heights first. parts: [item, widget (None for a layout), height, stretch]."""
+
+    def setGeometry(self, rect):  # noqa: N802 - Qt override
+        r = rect.marginsRemoved(self.contentsMargins())
+        gap = max(self.spacing(), 0)
+        items = [(i, self.itemAt(i)) for i in range(self.count())]
+        parts = [[it, it.widget(), it.heightForWidth(r.width()) if it.hasHeightForWidth() else it.minimumSize().height(),
+                  self.stretch(i)] for i, it in items if not it.isEmpty()]
+        before = [p[2] for p in parts]
+        self._make_room(parts, r.height(), gap)
+        shown = [p for p in parts if p[2] > 0]
+        room = r.height() - gap * max(len(shown) - 1, 0)
+        if before == [p[2] for p in parts] and sum(before) <= room:
+            super().setGeometry(rect)
+            return
+        QLayout.setGeometry(self, rect)
+        under = [p for p in shown if p[1] is not None and p[1] in self.scrolls]
+        room -= sum(p[2] for p in shown if p not in under)
+        most = left = max(room, 0)                  # what each part that scrolls may have, so that all fit
+        for i, n in enumerate(sorted(p[2] for p in under)):
+            most = left // (len(under) - i)
+            if n >= most:
+                break
+            left -= n
+        spare = max(room - sum(min(p[2], most) for p in under), 0)     # ... and what is left over goes to the stretch
+        y = r.y()
+        for p in parts:
+            h = p[2]
+            if p in under:
+                h = min(h, most) + (spare if p[3] else 0)
+            p[0].setGeometry(QRect(r.x(), y, r.width(), h))
+            y += h + (gap if p in shown else 0)
+
+
+class PanelLayout(GiveWayLayout):
+    """The panel from top to bottom. The icons stay in one place, whichever step shows and whether or not a tool is on:
+    the attention list above them (`listed`) has one height for the panel's height, with room kept for the `lines` that
+    come and go under the icons, and for the step and the page (`scrolls`). On a screen too short for all of it (an
+    EO's 768-pixel laptop) the list, the step and the page give way, never the icons or the lines. In the tightest case
+    (a narrow panel, names under the icons, every line showing) the `words` go too, one after the other: the line under
+    the title, the title, the barangay count, the one-time tip."""
+    listed, lines, words = None, (), ()
+    KEEP_LINES = 7         # lines of text kept for "Now: ..." with its frame (what it takes on a laptop's panel)
+    KEEP_UNDER = 200       # px kept for the step and the page under it: a few lines of each
+    FLOOR = 60             # px: when the step and the page would have less than this each, the words go
+
+    def _make_room(self, parts, height, gap):
+        of = {id(p[1]): p for p in parts if p[1] is not None}
+        fixed = sum(p[2] + gap for p in parts if p[1] not in (self.listed, *self.lines, *self.scrolls))
+        lines = sum(p[2] + gap for p in parts if p[1] in self.lines)
+        box = of.get(id(self.listed))
+        if box is not None:
+            kept = max(lines, self.KEEP_LINES * self.listed.fontMetrics().lineSpacing()) + self.KEEP_UNDER + gap
+            box[2] = max(min(box[2], height - fixed - kept), min(box[2], box[0].minimumSize().height()))
+        under = [p for p in parts if p[1] in self.scrolls]
+        room = height - fixed - lines - (box[2] + gap if box is not None else 0) - gap * (len(under) - 1)
+        for w in self.words:
+            p = of.get(id(w))
+            if p is not None and room < self.FLOOR * len(under):
+                room += p[2] + gap
+                p[2] = 0
+
+
+# step 2's groups fold away (U6), and so do a step's words (1.5.0-beta2): the EO's choice per group is a QGIS setting,
+# remembered per QGIS profile
 GROUP_STATE = "precinct_maker/groups/"
+CLEAN_SETTING = "precinct_maker/clean_view"
 START_AUTO = "precinct_maker/start_auto"   # W1: Start a town opens by itself when the panel opens with no map
 QWIDGETSIZE_MAX = 16777215
 
@@ -750,13 +1063,19 @@ class FoldGroup(QgsCollapsibleGroupBox):
     """A group of step 2 that folds away when its title is clicked, and remembers being open or folded (U6).
 
     A group the EO has never folded or opened follows the work: with fold_when_drawn it folds once the workspace has
-    precincts (Points and lines, Basemap), the others stay open. Folding by the panel is never saved as the EO's
-    choice. QGIS's own memory of the state is off (it is saved only when the panel is destroyed).
+    precincts (Points and lines, Basemap), the others stay open; with folded_first it is one line until the EO opens it
+    (About this step). Folding by the panel is never saved as the EO's choice. QGIS's own memory of the state is off
+    (it is saved only when the panel is destroyed). What is in the group goes into `inner`: QGIS hides and shows a
+    group's own children as it folds and opens, and a part shown meanwhile looked out of the folded group.
     """
 
-    def __init__(self, key, title, fold_when_drawn=False, parent=None):
+    def __init__(self, key, title, fold_when_drawn=False, folded_first=False, parent=None):
         super().__init__(title, parent)
-        self.key, self.fold_when_drawn = key, fold_when_drawn
+        self.key, self.fold_when_drawn, self.folded_first = key, fold_when_drawn, folded_first
+        self.inner = QWidget()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.inner)
         self.setObjectName(f"PrecinctMakerGroup_{key}")
         self.setSaveCollapsedState(False)
         self._auto, self._want = False, None
@@ -780,7 +1099,8 @@ class FoldGroup(QgsCollapsibleGroupBox):
     def follow(self, drawn):
         """Fold or open as the EO left it; a group never touched folds once precincts are drawn (fold_when_drawn)."""
         saved = QgsSettings().value(GROUP_STATE + self.key, None)
-        want = _true(saved) if saved not in (None, "") else bool(drawn and self.fold_when_drawn)
+        want = (_true(saved) if saved not in (None, "") else
+                bool(self.folded_first or (drawn and self.fold_when_drawn)))
         self._want = want
         if not self.isVisible():
             if not getattr(self, "_seen", False):
@@ -807,6 +1127,36 @@ class FoldGroup(QgsCollapsibleGroupBox):
             self._auto = False
         self._seen = True
         self._apply()
+
+
+class VotersList(FitTable):
+    """The voters of each barangay (step 3 Voters). On a narrow panel "Spin-off" goes on two lines, so the barangay's
+    name has room for its longest word."""
+    NARROW = 320           # an EO's laptop has about 250
+
+    def fit(self):
+        self.heading(2, "Spin-off", "Spin-\noff")
+        super().fit()
+
+
+class CheckList(FitTable):
+    """What 4 Check found. The finding says what is wrong, so it gets the room: on a narrow panel the precinct and the
+    barangay go in front of it, as in Needs your attention ("0054A, Annafunan East: ..."), and their columns hide (they
+    left the finding 45 px). Each finding's own words are kept in its cell (UserRole)."""
+    NARROW = 500           # four columns are too many below it
+
+    def fit(self):
+        narrow = self.narrow()
+        for row in range(self.rowCount()):
+            _severity, brgy, prc, found = (self.item(row, c) for c in range(4))
+            if found is None:
+                continue                  # still being filled: fit comes again after it
+            place = ", ".join(x.text() for x in (prc, brgy) if narrow and x.text())
+            words = found.data(Qt.ItemDataRole.UserRole)
+            found.setText(f"{place}: {words}" if place else words)
+        for col in (1, 2):
+            self.setColumnHidden(col, narrow)
+        super().fit()
 
 
 def waiting_proposals(gpkg):
@@ -865,6 +1215,7 @@ class AreaTool(QgsMapTool):
     def __init__(self, canvas, done):
         super().__init__(canvas)
         self.done, self.pts = done, []
+        self.keep = False                 # set by H: the hand takes over for a while, the clicks stay
         self.rb = QgsRubberBand(canvas, QgsWkbTypes.GeometryType.PolygonGeometry)
         self.rb.setColor(QColor(255, 196, 0, 80))
         self.rb.setStrokeColor(QColor(255, 140, 0))
@@ -901,14 +1252,15 @@ class AreaTool(QgsMapTool):
         return had
 
     def deactivate(self):
-        self.rb.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
-        self.pts = []
+        if not self.keep:
+            self.cancel()
+        self.keep = False
         super().deactivate()
 
 
 # ---------------------------------------------------------------------- the map mode (Part 3A, 6)
 # While a tool that acts on the workspace is on (one the panel started, or QGIS's own split / draw / move / select tool
-# on a workspace map), the line at the top of step 2 says what is on and what a click does, with Stop; the same words
+# on a workspace map), the line under the icons says what is on and what a click does, with Stop; the same words
 # follow the cursor on the map. Per mode: (what is on, what a click does); {one} / {many} name the map's things
 # ("precinct", "voting centers" ...), {to} the precinct that receives land.
 MODES = {
@@ -929,7 +1281,19 @@ MODES = {
     # drag a boundary (phase 2, #7)
     "drag": ("Drag a boundary", "Hover a boundary between two precincts, press and drag into the neighbour, release; "
                                 "right-click or Esc cancels"),
+    # adjust boundary (1.5.0)
+    "adjust": ("Adjust boundary", "Click a precinct, or choose it in the Barangay list"),
+    "adjust_of": ("Adjust boundary of {prc}", "Drag a point; click a side to add a bend point; right-click a bend "
+                                              "point to remove it"),
+    # every icon saves at once (1.5.0-beta2, EO mode)
+    "move_vc": ("Move a voting center", "Press a voting center's point and drag it to its building"),
+    "sitio": ("Add a sitio / purok", "Click where it is, then type its name"),
 }
+# the strip's icon that is marked while a mode of the panel's own is on ("vc": the voting center's)
+MODE_ICON = {"form": "attrs", "give_draw": "give", "give_pick": "give", "give_to": "give", "number": "number",
+             "comment": "comment", "adjust": "adjust", "move_vc": "vc", "sitio": "sitio"}
+# ... and QGIS's own tools, by mode and by the map they work on
+QGIS_ICON_OF = {("add", "voting_centers"): "vc", ("vertex", "voting_centers"): "vc", ("add", "places"): "sitio"}
 # QGIS's own tools, known by their toolbar action: (iface method, mode); split / draw / move need a workspace map
 QGIS_MODES = (("actionSplitFeatures", "split"), ("actionAddFeature", "add"), ("actionVertexTool", "vertex"),
               ("actionVertexToolActiveLayer", "vertex"), ("actionSelect", "select"),
@@ -953,7 +1317,11 @@ def _same(a, b):
 
 
 class ModeLine(QFrame):
-    """'Now: Split a precinct. Click from outside ...' with Stop, at the top of step 2 while a map mode is on."""
+    """'Now: Split a precinct. Click from outside ...' with Stop, under the icons while a map mode is on. While H has
+    the hand on: 'Now: Hand. ... Press H to go back to Split a precinct.' with Back."""
+    STOP = ("Stop", "Stop the map tool", "Leave this mode: the map goes back to moving (Pan). Changes not saved yet "
+                                         "stay until you Save or Discard them.")
+    BACK = ("Back", "Back to the map tool", "Go back to the tool you were using (or press H)")
 
     def __init__(self, stop, parent=None):
         super().__init__(parent)
@@ -964,21 +1332,28 @@ class ModeLine(QFrame):
         self.label = _wrap("")
         self.label.setAccessibleName("Map mode")
         self.label.setMinimumWidth(150)   # readable lines: on a narrow panel Stop goes under the text instead
-        self.stop = QPushButton("Stop")
-        # one name for accessibility tools, distinct from QGIS's own actions
-        self.stop.setAccessibleName("Stop the map tool")
-        self.stop.setToolTip("Leave this mode: the map goes back to moving (Pan). Changes not saved yet stay until "
-                             "you Save or Discard them.")
+        self.stop = QPushButton()
+        self._button(*self.STOP)
         self.stop.clicked.connect(lambda _c=False: stop())
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
         lay.addWidget(SpillRow(self.label, self.stop))   # Stop under the text on a narrow panel
         self.setVisible(False)
 
-    def show_mode(self, mode):
-        if mode:
+    def _button(self, text, name, tip):
+        self.stop.setText(text)
+        self.stop.setAccessibleName(name)          # distinct from QGIS's own actions, for accessibility tools
+        self.stop.setToolTip(tip)
+
+    def show_mode(self, mode, back=""):
+        """mode: (what is on, what a click does), or None. back: H has the hand on, and this is what it goes back to."""
+        if back:
+            self.label.setText("<b>Now: Hand.</b> Drag the map to move it. Press H to go back to "
+                               f"{html.escape(back)}.")
+        elif mode:
             self.label.setText(f"<b>Now: {html.escape(mode[0])}.</b> {html.escape(mode[1])}.")
-        self.setVisible(bool(mode))
+        self._button(*(self.BACK if back else self.STOP))
+        self.setVisible(bool(mode or back))
 
 
 class CursorHint(QLabel):
@@ -1080,7 +1455,7 @@ COMMANDS = [
 CONFIRMED = ("merge", "delete", "renumber")   # hard to reverse by hand: shown first, and asked once (Part 3A, 3)
 ACTION_LABELS = {"merge": "Merge", "delete": "Delete", "renumber": "Change number", "describe": "Describe",
                  "checked": "Mark checked", "give": "Give land", "undo": "Undo", "lock": "Lock as final",
-                 "unlock": "Unlock", "vc": "Change voting center"}
+                 "unlock": "Unlock", "vc": "Change voting center", "adjust": "Keep"}
 NOT_A_COMMAND = "Not a command: right-click the place on the map and choose Comment for the AI."
 
 
@@ -1378,7 +1753,10 @@ class ConfirmDialog(QDialog):
                       self.view.numbers, self.view.legend):
                 w.setVisible(False)
         lay.addWidget(self.view)
-        self.after = QLabel("Undo reverses it afterwards." if plan.action != "undo" else "")
+        adjust = plan.action == "adjust"     # a big change of Adjust boundary is asked about first (decision 2)
+        self.after = QLabel("Keep makes this change; Undo puts the point back where it was." if adjust else
+                            "Undo reverses it afterwards." if plan.action != "undo" else "")
+        self.after.setWordWrap(True)
         self.after.setVisible(bool(self.after.text()))
         lay.addWidget(self.after)
         lay.addStretch(1)
@@ -1391,7 +1769,9 @@ class ConfirmDialog(QDialog):
         row.addStretch(1)
         self.do_button = QPushButton(action_label(plan, named=True))
         self.alt_button = QPushButton(other) if other else None
-        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button = QPushButton("Undo" if adjust else "Cancel")
+        if adjust:
+            self.cancel_button.setAccessibleName("Undo: put the point back")
         for b in self.buttons():
             b.setAutoDefault(False)
             b.clicked.connect(functools.partial(self._press, b))
@@ -1696,7 +2076,7 @@ def changes_plan(ws, row, text):
         return quick.Plan("error", error=f"This could not be read as a command ({exc}). Check the numbers")
     if plan is not None and plan.action == "undo":   # with or without something to undo
         return quick.Plan("undo", error="Undo is not an answer to a proposal: press Cancel, then Undo at the top of "
-                                        "step 2 (Draw)")
+                                        "the panel")
     if plan is None or not plan.ok:
         return plan
     where = plan.args.get("brgy")
@@ -1872,9 +2252,9 @@ class HistoryWindow(QDialog):
         self.setWindowTitle("History of changes")
         self.setModal(False)
         lay = QVBoxLayout(self)
-        intro = QLabel("The last 30 changes made by the fine-tune buttons, typed commands, the right-click menu and "
-                       "the AI, newest first. Undone changes stay in the list, greyed. Drawing saved with "
-                       "<b>Save edits</b> (split, draw by hand, move boundary, points and lines) is not listed.")
+        intro = QLabel("The last 30 changes made by the icons, typed commands, the right-click menu and the AI, newest "
+                       "first. Undone changes stay in the list, greyed. Drawing saved with <b>Save</b> on the yellow "
+                       "line (split, draw by hand, move boundary, points and lines) is not listed.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self.table = QTableWidget(0, len(self.COLUMNS))
@@ -1918,6 +2298,8 @@ class HistoryWindow(QDialog):
             what = what[:1].upper() + what[1:]
             if r["undone"]:
                 what += f" (undone at {_when(r['undone'])})"
+            elif r.get("redone"):                  # Redo (1.5.0-beta2): done again
+                what += f" (redone at {_when(r['redone'])})"
             for j, text in enumerate((_when(r["created"]), r["brgy"] or "", what, r["by"])):
                 cell = QTableWidgetItem(str(text))
                 cell.setData(Qt.ItemDataRole.UserRole, bool(r["undone"]))
@@ -2177,6 +2559,7 @@ class PrecinctMakerDock(QgsDockWidget):
         self._last_src = None
         # one Undo: which workspace layers are followed, and the order of their unsaved steps (newest = highest)
         self._watched, self._steps, self._seq = {}, {}, 0
+        self._saving = set()                   # workspace layers being saved with changes in them (_before_save)
         # final (locked) precincts (plan #2): their numbers, the layer watched for hand edits, those warned about once
         self._final, self._lock_layer, self._lock_warned = set(), None, set()
         self._edits_timer = QTimer(self)
@@ -2203,9 +2586,11 @@ class PrecinctMakerDock(QgsDockWidget):
         self._review_count_timer.timeout.connect(lambda: _guarded(self._update_review_count, self))
         self._review_retries = 0                   # the file was busy: looked at again a few times
         self.guide_anchor = "top"
+        self.clean = QgsSettings().value(CLEAN_SETTING, False, type=bool)   # Clean view: the words are hidden
+        self.help_links = []                       # "How does this step work?" on each page
 
         body = QWidget()
-        outer = QVBoxLayout(body)
+        outer = PanelLayout(body)
         # the byline takes the theme's text colour (a fixed grey vanished on dark themes)
         title = QLabel("<b style='font-size:14pt'>COMELEC Cagayan QGIS</b><br>"
                        "<b style='font-size:11pt'>by PES Michael Camangeg</b>")
@@ -2225,6 +2610,14 @@ class PrecinctMakerDock(QgsDockWidget):
         self._attention_timer.setSingleShot(True)
         self._attention_timer.setInterval(0)      # once, after the save that set it off has finished
         self._attention_timer.timeout.connect(lambda: _guarded(self._fill_attention, self))
+        # the tools (1.5.0-beta2): the same icons above every step; under them, what is on and what is not saved yet
+        self._hand, self._last_tool = False, None          # H: the hand is on because of it; the tool it goes back to
+        outer.addWidget(self._tool_strip())
+        self.strip_tip = Tip("strip")
+        outer.addWidget(self.strip_tip)
+        self.mode_line = ModeLine(self._stop_or_back)
+        outer.addWidget(self.mode_line)
+        outer.addWidget(self._unsaved_line())
 
         self.tabs = QTabWidget()
         self.tabs.setStyleSheet("QTabBar::tab { padding: 4px 4px; }")
@@ -2235,12 +2628,19 @@ class PrecinctMakerDock(QgsDockWidget):
         self.tabs.addTab(self._scroll(self._voters_tab()), "3 Voters")
         self.tabs.addTab(self._scroll(self._check_tab()), "4 Check")
         self.tabs.addTab(self._scroll(self._maps_tab()), "5 Maps")
-        self.tabs.addTab(self._guide_tab(), "Guide")
+        self.tabs.addTab(self._scroll(self._guide_tab()), "Guide")   # as the others: its buttons made every step taller
+        self.clean_btn = self._clean_icon()               # full mode: beside the tabs; EO mode has one in its step bar
+        self.tabs.setCornerWidget(self.clean_btn, Qt.Corner.TopRightCorner)
         # EO mode (1.4.0, phase 3): the status card and the seven steps above the pages, the tab bar hidden
         self.body_layout = outer
         self.eo_steps = eo_steps.StepsPanel(self)
         outer.addWidget(self.eo_steps, 0)
         outer.addWidget(self.tabs, 1)
+        outer.listed, outer.scrolls = self.attention, (self.eo_steps, self.tabs)
+        outer.lines = (self.strip_tip, self.mode_line, self.unsaved)
+        outer.words = (self.status, title, self.progress, self.strip_tip)
+        self.tips = (self.strip_tip, self.adjust_tip, self.drag_tip, self.blocks_tip, self.command_tip, self.pop_tip,
+                     self.atlas_tip)
         self.tabs.currentChanged.connect(self._edits_changed)   # the Undo label is current whenever step 2 is shown
         self.tabs.currentChanged.connect(lambda i: i == 3 and self._show_gap_width())
         self.tabs.currentChanged.connect(lambda i: _guarded(lambda: self.eo_steps.follow_tab(i), self))
@@ -2254,7 +2654,13 @@ class PrecinctMakerDock(QgsDockWidget):
         canvas = iface.mapCanvas()
         if hasattr(canvas, "contextMenuAboutToShow"):     # QGIS 3.16+: right-click menu on the map
             canvas.contextMenuAboutToShow.connect(self._context_menu)
-        # the map mode (Part 3A, 6): the line in step 2 and the hint by the cursor follow the map tool
+        # H: the hand, and back to the tool (the PES's wish of 18 December). A key of QGIS's window, so it works
+        # wherever the keyboard is but in a text box; it is QGIS's again while the panel is closed (showEvent, hideEvent)
+        self._h_key = QShortcut(QKeySequence("H"), iface.mainWindow())
+        self._h_key.setAutoRepeat(False)
+        self._h_key.setEnabled(False)
+        self._h_key.activated.connect(lambda: _guarded(self.toggle_hand, self))
+        # the map mode (Part 3A, 6): the line under the icons and the hint by the cursor follow the map tool
         self.hint = CursorHint(canvas)
         canvas.mapToolSet.connect(self._map_tool_set)
         canvas.installEventFilter(self)                   # Esc leaves the panel's own map modes
@@ -2293,10 +2699,48 @@ class PrecinctMakerDock(QgsDockWidget):
     def _help_link(self, anchor, text="How does this step work?"):
         lab = QLabel(f"<a href='#{anchor}'>{text}</a>")
         lab.linkActivated.connect(lambda _l, a=anchor: self.show_guide(a))
+        self.help_links.append(lab)
         return lab
 
+    # ------------------------------------------------------------------ Clean view (1.5.0-beta2)
+    def _clean_icon(self):
+        """The eye: one in EO mode's step bar, one beside full mode's tabs."""
+        b = ToolIcon(os.path.join(ICONS, "clean_view.svg"), "Clean view", "Clean view", "Clean view", self.toggle_clean)
+        b.hint("Clean view", "Hides the words and keeps the tools. Press it again to show the words as you left them.")
+        return b
+
+    def toggle_clean(self):
+        self.clean = not self.clean
+        QgsSettings().setValue(CLEAN_SETTING, self.clean)
+        self._show_words()
+
+    def _show_words(self):
+        """What the mode and Clean view show of the panel's words. Clean view hides the line under the title, the words
+        of a step, the barangay's PSGC line, the help links and the tips. The tools, what is on, the warnings, the
+        voting centers to place and the barangay lists stay."""
+        full, words = eo_mode.is_full(), not self.clean
+        self.status.setVisible(words or self.ws is None)      # no map open: it says what to do first
+        self.progress.setVisible(full and self.ws is not None)     # a kit has every barangay's precincts
+        self.brgy_info.setVisible(words)
+        for key in ("method", "commands"):
+            self.groups[key].setVisible(full and words)
+        for link in self.help_links:              # EO mode: About this step has the step's own link
+            link.setVisible(words and (full or self.eo_steps.isAncestorOf(link)))
+        for tip in self.tips:
+            tip.set_quiet(self.clean)
+        self.clean_btn.setVisible(full)
+        self.clean_btn.mark(self.clean)
+        self.eo_steps.show_words()
+
+    def open_page(self, index):
+        """Open a page of the panel from the add-on's own words (a message, Needs your attention, a help link). EO mode:
+        its step comes along, also when the page is still the last one used, behind the status card or a step with no
+        page (the tabs then report no change)."""
+        self.tabs.setCurrentIndex(index)
+        self.eo_steps.follow_tab(index)
+
     def show_guide(self, anchor="top"):
-        self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        self.open_page(self.tabs.count() - 1)
         self.guide.scrollToAnchor(anchor)
         self.guide_anchor = anchor
         # asked from the Ask the AI tab (its ?) or a message: this panel may be the tab behind it, or closed
@@ -2326,7 +2770,9 @@ class PrecinctMakerDock(QgsDockWidget):
         """Show the panel for this computer's mode. EO mode hides what makes towns, changes the POP's data by hand,
         or is the AI's (the plan's list): Start a town and the Setup boxes; Start precincts, Select, Split, Draw by
         hand; street blocks; the command box; Change number, Merge, Lock, Unlock, Drag a boundary; Comment for the AI
-        and Review AI proposals; Add voting center, Trace road; Renumber; the expert layouts."""
+        and Review AI proposals; Add voting center, Trace road; Renumber; the expert layouts. So the groups Precincts,
+        Fine-tune and Points and lines go (1.5.0-beta2): the tools an EO keeps are the icons at the top. Move boundary
+        is under More as "Move boundary (small fixes)" (1.5.0, decision 3 of the Adjust boundary plan)."""
         full = eo_mode.is_full()
         key = eo_mode.installed_key()
         if full:
@@ -2340,25 +2786,27 @@ class PrecinctMakerDock(QgsDockWidget):
         self.key_install_btn.setVisible(not full)
         self.key_make_btn.setVisible(full)
         self.key_remove_btn.setVisible(full and key is not None)
-        for w in (self.setup_intro, self.start_group, self.setup_manual, self.command_row, self.command_line,
-                  self.pin_legend, self.groups["maps_experts"]):
+        # the groups of step 2 whose tools an EO keeps are the icons at the top (1.5.0-beta2)
+        for w in (self.setup_intro, self.start_group, self.setup_manual, self.groups["precincts"],
+                  self.groups["finetune"], self.groups["lines"], self.groups["maps_experts"]):
             w.setVisible(full)
-        if full:
-            self.command_tip.again()
-        else:
-            self.command_tip.setVisible(False)
-            self.drag_tip.setVisible(False)
-        self.precinct_buttons.hide_items(() if full else
-                                         (self.start_prc_btn, self.select_btn, self.split_btn, self.draw_hand_btn))
-        self.finetune_buttons.hide_items(() if full else
-                                         (self.change_btn, self.merge_btn, self.comment_btn, self.review_btn))
-        self.lines_buttons.hide_items(() if full else (self.add_vc_btn, self.trace_road_btn))
+        self._show_words()
+        for key, icon in self.strip.icons.items():
+            icon.setVisible(key not in (("move_vc", "checked") if full else ("merge", "number", "add_vc", "comment")))
         self.voters_buttons.hide_items(() if full else (self.renumber_btn,))
-        for act in (self.drag_act, self.lock_act, self.unlock_act, self.ai_send_all, self.ai_settings_btn):
+        for act in (self.drag_act, self.lock_act, self.unlock_act, self.ai_send_all, self.ai_settings_btn,
+                    self.move_vc_act):
             act.setVisible(full)
-        self.more_btn.setToolTip("Drag a boundary, Describe territories, Checked on the ground, Lock as final, "
-                                 "History and the AI companion" if full else
-                                 "Describe territories, Checked on the ground, History")
+        self.vertex_act.setVisible(not full)
+        self.strip.icons["attrs"].hint("Edit attributes", "Click a precinct to type its territory, voting center and "
+                                       "remarks." if full else "Click a precinct to see its form, and write its "
+                                       "territory description there. The rest comes from the POP.")
+        self.vc_more.hint("Voting centers", ("Move a voting center, or place" if full else "Place") +
+                          " a voting center of the POP that is not on the map yet.")
+        self.more_btn.hint("More", ("Drag a boundary, Describe territories, Checked on the ground, Lock as final, "
+                                    "History and the AI companion" if full else "Move boundary (small fixes), Describe "
+                                    "territories, Checked on the ground and History") +
+                           "; and names under the icons.")
         brgy = self.brgy.currentData() if self.ws else None
         self._blocks_update(self.ws.barangays.getFeature(brgy) if brgy is not None else None)
         self.eo_steps.apply(full)        # EO mode: the status card and the steps; full mode: the tabs
@@ -2366,6 +2814,7 @@ class PrecinctMakerDock(QgsDockWidget):
     def _mode_switched(self):
         """The key file changed: the layers and the panel follow at once."""
         full = eo_mode.is_full()
+        self.stop_mode(done=True)        # the tool that is on may not be one of this mode's
         if self.ws:
             eo_mode.apply(self.ws)
         self.apply_mode()
@@ -2460,7 +2909,7 @@ class PrecinctMakerDock(QgsDockWidget):
 
         # today's boxes, folded (W1): for the PES office and for unusual files
         self.setup_manual = FoldGroup("setup_manual", "Choose the files myself", fold_when_drawn=True)
-        mv = QVBoxLayout(self.setup_manual)
+        mv = QVBoxLayout(self.setup_manual.inner)
         g = QGroupBox("New workspace")
         f = QFormLayout(g)
         self.src = QgsMapLayerComboBox()
@@ -2652,7 +3101,7 @@ class PrecinctMakerDock(QgsDockWidget):
                     self.refresh()
                     self.iface.messageBar().pushSuccess(LOG_TAG, "Your town's map is open. Each territory says "
                                                         "TEMPORARY DRAFT: move its lines in step 2, Draw.")
-                    self.tabs.setCurrentIndex(1)
+                    self.open_page(1)
                 else:   # the EO kept the open project, or QGIS could not read the file: say where it is
                     self.iface.messageBar().pushInfo(LOG_TAG, bar_text(f"Your town's map was not opened. It is in "
                                                      f"{os.path.dirname(qgz)}: open {os.path.basename(qgz)} with "
@@ -2696,7 +3145,7 @@ class PrecinctMakerDock(QgsDockWidget):
             if left:                                 # replacing the map would drop them without a word
                 QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
                     f"The map of {cur.citymun or 'another town'} is open and has unsaved changes ({', '.join(left)}). "
-                    "Press Save edits (or Discard) first, then open the other map again."))
+                    "Press Save (or Discard) on the yellow line first, then open the other map again."))
                 return
             if QMessageBox.question(self, "COMELEC Cagayan QGIS", as_written(
                 f"This project already holds the workspace of "
@@ -2724,40 +3173,114 @@ class PrecinctMakerDock(QgsDockWidget):
         if eo_mode.is_full():
             self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", bar_text(
                 f"Workspace ready: {ws.citymun}. Next: step 2, Draw."))
-            self.tabs.setCurrentIndex(1)
+            self.open_page(1)
         else:                            # EO mode: the status card says what to do next (eo_steps)
             self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", bar_text(
                 f"Kit open: {ws.citymun}. The panel's Next step says what to do."))
 
     # ------------------------------------------------------------------ tab 2: draw
-    def _undo_save_row(self):
-        """Undo, Save edits and History, at the top of step 2; under them the map mode ('Now: ...', Stop) and the
-        'Unsaved changes: Save / Discard' line."""
-        box = QWidget()
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        self.undo_btn = _button("Nothing to undo", self.undo)
-        # the text says what it will undo; the name read out by accessibility tools stays the same, and differs from
-        # QGIS's own "Undo" (Digitizing toolbar), which undoes only unsaved drawing of the active layer
-        self.undo_btn.setAccessibleName("Undo last change")
-        self.save_btn = _button("Save edits", self.save_edits,
-                                "Write the drawing tools' changes (split, draw by hand, move boundary, points and "
-                                "lines) to the workspace file. Fine-tune actions and commands save themselves.")
-        self.history_btn = _button("History", self.show_history,
-                                   "The last changes made by the fine-tune buttons, typed commands, the right-click "
-                                   "menu and the AI: when, which barangay, what was done, and by what")
-        self.history_btn.setAccessibleName("History of changes")
-        for btn in (self.undo_btn, self.save_btn, self.history_btn):
-            sp = btn.sizePolicy()                      # may shrink to its longest word: the text wraps (panel reflow)
-            sp.setHorizontalPolicy(QSizePolicy.Policy.Preferred)
-            btn.setSizePolicy(sp)
-        # Undo takes the room; History moves under the other two on a narrow panel (no sideways scrolling at 240 px)
-        self.undo_row = SpillRow(self.undo_btn, self.save_btn, self.history_btn)
-        lay.addWidget(self.undo_row)
-        self.mode_line = ModeLine(self.stop_mode)
-        lay.addWidget(self.mode_line)
-        self.undo_tip = Tip("undo")
-        lay.addWidget(self.undo_tip)
+    def _tool_strip(self):
+        """The icons at the top (1.5.0-beta2, docs/panel-redesign/README.md), in one fixed order: EO mode shows seven
+        tools, full mode ten; then Undo, Redo and More. Each keeps the name its button had, for screen readers and the
+        GUI tests. The tools not among them stay as buttons in step 2's groups (full mode), or are under More."""
+        strip = self.strip = ToolStrip()
+        tools = (   # key, icon, its name read out, what the button says, the name under the icon, what it does, action
+            ("hand", "mActionPan", "Hand, move the map", "Hand", "Hand (H)",
+             "Move the map: drag it. Press H again to go back to the tool you were using. Holding Space moves the map "
+             "too.", self.toggle_hand),
+            ("adjust", "adjust_boundary", "Adjust a precinct's boundary", "Adjust boundary", "Adjust",
+             "Pick a precinct, then drag the points of its boundary: the neighbours change with it, with no gaps or "
+             "overlaps. Done when you release; Undo reverses it.", self.tool_adjust),
+            ("give", "mActionReshape", "Give area to a precinct", "Give land", "Give land",
+             "Draw around the land (it snaps to roads), then click the precinct that receives it. No gaps, no "
+             "overlaps. Saved at once; Undo reverses it.", self.tool_give_area),
+            ("merge", "mActionMergeFeatures", "Merge selected precincts", "Merge selected", "Merge",
+             "Select two or more precincts of one barangay (2. Select a precinct; Shift-click to add), then press "
+             "this. You see what will happen first; Undo reverses it.", self.merge_selected),
+            ("number", "mIconFieldInteger", "Change number", "Change number", "Number",
+             "Click a precinct to give it another POP number of its barangay; the one that had it swaps; POP data "
+             "follows. Saved at once; Undo reverses it.", self.tool_change_number),
+            ("move_vc", "voting_center", "Move a voting center", "Move a voting center", "Voting\ncenter",
+             "Drag a voting center's point to its building. Its name and its precincts come from the POP and do not "
+             "change. Saved at once; Undo reverses it.", self.tool_move_vc),
+            ("add_vc", "voting_center", "Add voting center", "Add voting center", "Voting\ncenter",
+             "Click where a new voting center stands, then type its name. The small arrow: move one, or place one of "
+             "the POP that is not on the map yet.", lambda: self.tool_add("voting_centers")),
+            ("sitio", "sitio_purok", "Add sitio / purok", "Add sitio / purok", "Sitio /\npurok",
+             "Click where the sitio or purok is, then type its name.", self.tool_sitio),
+            ("checked", "mIconSuccess", "Territory checked, click a precinct", "Territory checked", "Checked",
+             "Click a precinct whose territory is right, then say why. Step 7 sends it back as checked.",
+             lambda: self.eo_steps.pick_checked()),
+            ("attrs", "mActionEditTable", "Edit attributes", "Edit attributes", "Edit\nattributes", "",   # apply_mode
+             self.tool_identify),
+            ("comment", "mMessageLog", "Comment for the AI", "Comment for the AI", "Comment",
+             "Click a boundary, precinct, road or voting center and write what should change; the AI makes the edit or "
+             "proposes it.", self.tool_comment),
+            # the text says what it will undo; the name read out stays the same, and differs from QGIS's own "Undo"
+            # (Digitizing toolbar), which undoes only unsaved drawing of the active layer
+            ("undo", "mActionUndo", "Undo last change", "Nothing to undo", "Undo", "", self.undo),
+            ("redo", "mActionRedo", "Redo last undone change", "Nothing to redo", "Redo", "", self.redo))
+        for key, icon, name, text, short, words, slot in tools:
+            own = os.path.join(ICONS, icon + ".svg")
+            b = strip.icons[key] = ToolIcon(own if os.path.exists(own) else QGIS_ICONS + icon + ".svg", name, text,
+                                            short, functools.partial(self._press_icon, key, slot),
+                                            tool=key not in ("merge", "undo", "redo"))
+            b.hint(text, words, "H" if key == "hand" else "")
+        i = strip.icons
+        self.adjust_btn, self.give_btn, self.merge_btn = i["adjust"], i["give"], i["merge"]
+        self.change_btn, self.comment_btn = i["number"], i["comment"]
+        self.add_vc_btn, self.move_vc_btn = i["add_vc"], i["move_vc"]
+        self.undo_btn, self.redo_btn = i["undo"], i["redo"]
+        # the voting center's small arrow: a button of its own, so screen readers (and the GUI tests) reach both
+        self.vc_menu = QMenu(self)
+        self.move_vc_act = self.vc_menu.addAction("Move a voting center")
+        self.move_vc_act.triggered.connect(lambda _c=False: _guarded(self.tool_move_vc, self))
+        self.place_vc_act = self.vc_menu.addAction("Place a voting center...")
+        self.place_vc_act.triggered.connect(lambda _c=False: _guarded(lambda: self.eo_steps.place_vc(), self))
+        self.vc_menu.aboutToShow.connect(lambda: _guarded(self._fill_vc_menu, self))
+        self.vc_more = self._menu_icon("\u25be", "More for voting centers", self.vc_menu)
+        vc = QWidget()                             # the icon and its arrow go to a second row together
+        row = QHBoxLayout(vc)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for w in (i["add_vc"], i["move_vc"], self.vc_more):
+            row.addWidget(w)
+        self.more_btn = self._menu_icon("More \u25be", "More fine-tune actions", self._make_more_menu())
+        strip.add(i["hand"], "|", i["adjust"], i["give"], i["merge"], i["number"], "|", vc, i["sitio"], "|",
+                  i["checked"], i["attrs"], i["comment"], "|", i["undo"], i["redo"], self.more_btn)
+        self.names_act.setChecked(QgsSettings().value(NAMES_SETTING, False, type=bool))
+        return strip
+
+    @staticmethod
+    def _menu_icon(text, name, menu):
+        """A button of the strip that opens a menu. DelayedPopup + clicked -> showMenu, not InstantPopup: a click opens
+        the menu at once either way, but Qt's accessible "Show Menu" action does nothing on an InstantPopup button
+        (screen readers, the GUI tests)."""
+        b = ToolIcon("", name, text, text, lambda: b.showMenu(), tool=False)
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        b.setFixedWidth(b.drawn_width() + 6)
+        b.setMenu(menu)
+        b.setPopupMode(QToolButton.ToolButtonPopupMode.DelayedPopup)
+        return b
+
+    def _fill_vc_menu(self):
+        n = len(voting_centers.unplaced(self.ws)) if self.ws else 0
+        self.place_vc_act.setText(f"Place a voting center... ({n} not on the map yet)" if n else
+                                  "Place a voting center... (all are placed)")
+        self.place_vc_act.setEnabled(bool(n))
+
+    def _press_icon(self, key, slot):
+        """An icon was pressed. With a map tool on, the keys go to the map (Esc, Space; H works everywhere)."""
+        _guarded(slot, self.strip)
+        if self.strip.icons[key].isCheckable():
+            self.iface.mapCanvas().setFocus()
+
+    def _show_names(self, on):
+        QgsSettings().setValue(NAMES_SETTING, bool(on))
+        self.strip.show_names(on)
+
+    def _unsaved_line(self):
+        """'Unsaved changes: Save / Discard', under the icons while QGIS's own drawing tools left something unsaved."""
         self.unsaved = QFrame()
         self.unsaved.setObjectName("UnsavedChanges")
         self.unsaved.setFrameShape(QFrame.Shape.StyledPanel)
@@ -2773,22 +3296,25 @@ class PrecinctMakerDock(QgsDockWidget):
         discard.setAccessibleName("Discard unsaved changes")
         QVBoxLayout(self.unsaved).addWidget(Reflow([(self.unsaved_label, True), (save, False), (discard, False)]))
         self.unsaved.setVisible(False)
-        lay.addWidget(self.unsaved)
-        return box
+        return self.unsaved
 
     def _draw_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(self._undo_save_row())
-        v.addWidget(_wrap("Recommended method: <b>start from the barangay, then split</b>. The first precinct "
-                          "is a copy of the whole barangay; split it along streets, rivers and sitio lines until "
-                          "each piece is one mother precinct. Precincts then never overlap, leave gaps or cross "
-                          "into another barangay."))
-        v.addWidget(self._help_link("draw"))
         # the groups fold away when their title is clicked, and remember it (U6); most-used first
         self.groups = {}
+        g0 = self._group("method", "Where to start", fold_when_drawn=True)
+        g0v = QVBoxLayout(g0.inner)
+        g0v.addWidget(_wrap("<b>Start from the barangay, then split.</b> The first precinct is a copy of the whole "
+                            "barangay; split it along streets, rivers and sitio lines until each piece is one mother "
+                            "precinct. Precincts then never overlap, leave gaps or cross into another barangay."))
+        g0v.addWidget(self._help_link("draw"))
+        v.addWidget(g0)
+        self.adjust_tip = Tip("adjust")            # adjust boundary (1.5.0): shown when the tool first starts
+        self.adjust_tip.setVisible(False)
+        v.addWidget(self.adjust_tip)
         g = self._group("barangay", "Barangay")
-        grid = QVBoxLayout(g)
+        grid = QVBoxLayout(g.inner)
         self.brgy = QComboBox()
         self.brgy.currentIndexChanged.connect(self._brgy_changed)
         grid.addWidget(SpillRow(self.brgy, _button("Zoom to it", self.zoom_brgy)))   # Zoom under the list when narrow
@@ -2814,26 +3340,29 @@ class PrecinctMakerDock(QgsDockWidget):
                                  "Draw a line across the selected precinct; right-click to finish")
         self.draw_hand_btn = _button("Draw by hand", lambda: self.tool_add("precincts"),
                                      "Draw a precinct freehand (new precincts cannot overlap old ones)")
+        self.vertex_btn = _button("Move boundary", self.tool_vertex,
+                                  "Shared boundaries move together (topological editing is on)")
         self.precinct_buttons = Reflow([
             (self.start_prc_btn, True), (self.select_btn, False), (self.split_btn, False),
-            (_button("Edit attributes", self.tool_identify,
-                     "Click a precinct to type its territory, voting center, remarks"), False),
-            (_button("Move boundary", self.tool_vertex,
-                     "Shared boundaries move together (topological editing is on)"), False),
-            (self.draw_hand_btn, False)])
-        QVBoxLayout(g2).addWidget(self.precinct_buttons)
+            (self.vertex_btn, False), (self.draw_hand_btn, False)])
+        QVBoxLayout(g2.inner).addWidget(self.precinct_buttons)
         v.addWidget(g2)
 
         g5 = self._group("finetune", "Fine-tune")  # a group title cannot wrap: keep it short (panel reflow)
-        g5v = QVBoxLayout(g5)
-        g5v.addWidget(_wrap("Type a <b>command</b>, e.g. <i>merge 214A 215A</i>: the line under the box says what "
-                            "it will do before you run it, and <b>?</b> lists every command. Or adjust by hand, or "
-                            "right-click the map and leave a <b>comment for the AI</b>."))
+        g5v = QVBoxLayout(g5.inner)
+        g6 = self._group("commands", "About commands", fold_when_drawn=True)
+        QVBoxLayout(g6.inner).addWidget(_wrap(
+            "Type a <b>command</b>, e.g. <i>merge 214A 215A</i>: the line under the box says what it will do before you "
+            "run it, and <b>?</b> lists every command. Or adjust by hand, or right-click the map and leave a <b>comment "
+            "for the AI</b>."))
+        g5v.addWidget(g6)
         self._command_row(g5v)
-        g5v.addWidget(self._finetune_buttons())
-        self.more_tip = Tip("more")            # until More is first opened (U6)
-        self.more_menu.aboutToShow.connect(lambda: self._tip_used(self.more_tip))
-        g5v.addWidget(self.more_tip)
+        self.review_btn = _button("Review AI proposals", self.review_proposals,
+                                  "Approve or reject the changes the AI proposes (merges, numbers, boundaries); "
+                                  "approving a merge or number change carries it out at once")
+        self.review_btn.setAccessibleName("Review AI proposals")
+        self._review_waiting = 0
+        g5v.addWidget(self.review_btn)
         self.drag_tip = Tip("drag")                # drag a boundary (phase 2, #7): shown when the tool first starts
         self.drag_tip.setVisible(False)
         g5v.addWidget(self.drag_tip)
@@ -2844,16 +3373,8 @@ class PrecinctMakerDock(QgsDockWidget):
         v.addWidget(g5)
 
         g3 = self._group("lines", "Points and lines", fold_when_drawn=True)
-        self.add_vc_btn = _button("Add voting center", lambda: self.tool_add("voting_centers"))
-        self.move_vc_btn = _button("Move a voting center", self.tool_move_vc,   # EO mode (1.4.0): place it
-                                   "Drag a voting center's point to its building. Its name and its precincts come "
-                                   "from the POP and do not change")
         self.trace_road_btn = _button("Trace road / street", lambda: self.tool_add("roads"))
-        self.lines_buttons = Reflow([
-            (self.add_vc_btn, False), (self.move_vc_btn, False),
-            (_button("Add sitio / purok", lambda: self.tool_add("places")), False),
-            (self.trace_road_btn, False)])
-        QVBoxLayout(g3).addWidget(self.lines_buttons)
+        QVBoxLayout(g3.inner).addWidget(self.trace_road_btn)
         v.addWidget(g3)
 
         g4 = self._group("basemap", "Basemap", fold_when_drawn=True)
@@ -2861,41 +3382,20 @@ class PrecinctMakerDock(QgsDockWidget):
                  "namria": "NAMRIA Geoportal", "osm": "OpenStreetMap"}
         items = [(_button(short.get(key, title), lambda _c=False, k=key: self.add_base(k), title), False)
                  for key, (title, _u, _z) in basemaps.BASEMAPS.items()]
-        QVBoxLayout(g4).addWidget(Reflow(items + [(_button("Own imagery file...", self.add_local), True)]))
+        QVBoxLayout(g4.inner).addWidget(Reflow(items + [(_button("Own imagery file...", self.add_local), True)]))
         v.addWidget(g4)
         for grp in self.groups.values():
             grp.follow(False)     # as the EO left them; folding by the work waits for a workspace (refresh)
         v.addStretch(1)
         return w
 
-    def _group(self, key, title, fold_when_drawn=False):
-        grp = FoldGroup(key, title, fold_when_drawn)
+    def _group(self, key, title, fold_when_drawn=False, folded_first=False):
+        grp = FoldGroup(key, title, fold_when_drawn, folded_first)
         self.groups[key] = grp
         return grp
 
-    def _finetune_buttons(self):
-        """Fine-tune (U6): the five most-used actions, then More with the others. The buttons keep their former names
-        for screen readers and the GUI tests (e.g. "Merge selected precincts"); the labels are short."""
-        self.give_btn = _button("Give land", self.tool_give_area,
-                                "Give land to a precinct: draw around the land (snaps to roads), then click the "
-                                "precinct that receives it. No gaps, no overlaps. Saved at once; Undo reverses it")
-        self.give_btn.setAccessibleName("Give area to a precinct")
-        self.change_btn = _button("Change number", self.tool_change_number,
-                                  "Give a precinct another POP number of its barangay; the one that had it swaps; POP "
-                                  "data follows. Saved at once; Undo reverses it")
-        self.merge_btn = _button("Merge selected", self.merge_selected,
-                                 "Merge selected precincts: select two or more precincts of one barangay (button 2, "
-                                 "Shift-click), then merge them. You see what will happen first; Undo reverses it")
-        self.merge_btn.setAccessibleName("Merge selected precincts")
-        self.comment_btn = _button("Comment for the AI", self.tool_comment,
-                                   "Click (or right-click) a boundary, precinct, road or voting center and write what "
-                                   "should change; the AI makes the edit or proposes it")
-        self.review_btn = _button("Review AI proposals", self.review_proposals,
-                                  "Approve or reject the changes the AI proposes (merges, numbers, boundaries); "
-                                  "approving a merge or number change carries it out at once")
-        self.review_btn.setAccessibleName("Review AI proposals")
-        self._review_waiting = 0
-
+    def _make_more_menu(self):
+        """More (U6): the actions that are not icons."""
         self.more_menu = QMenu(self)
         self.more_menu.setObjectName("FineTuneMore")
         self.more_menu.setToolTipsVisible(True)
@@ -2910,6 +3410,12 @@ class PrecinctMakerDock(QgsDockWidget):
         self.drag_act = entry("Drag a boundary", self.tool_drag,
                               "Hover the line between two precincts, press and drag into the neighbour: each street "
                               "block you pass changes side. Saved when you release; Undo reverses it")
+        # EO mode (decision 3 of the Adjust boundary plan): Move boundary leaves Precincts and comes here, for the fixes
+        # Adjust boundary is not built for (a hairline gap under 1 m)
+        self.vertex_act = entry("Move boundary (small fixes)", self.tool_vertex,
+                                "QGIS's own tool: drag a single corner or line, e.g. to close a hairline gap. The "
+                                "neighbouring precinct moves with it")
+        self.vertex_act.setVisible(False)
         # the same actions as the right-click menu (U5), for the precinct clicked next or the barangay chosen above
         self.describe_act = entry("Describe territories", self.describe_brgy,
                                   "Write each precinct's territory description from the roads around it, for this "
@@ -2925,8 +3431,8 @@ class PrecinctMakerDock(QgsDockWidget):
                                 "Click a final precinct to change it again; the reason you give is kept with the date")
         self.more_menu.addSeparator()
         self.history_act = entry("History", self.show_history,
-                                 "The last changes made by the fine-tune buttons, typed commands, the right-click menu "
-                                 "and the AI (the same as History beside Undo)")
+                                 "The last changes made by the icons, typed commands, the right-click menu and the AI: "
+                                 "when, which barangay, what was done, and by what")
         self.more_menu.addSeparator()
         # the AI companion (Hermes, PES office; plan 3.2, 6.1): every open comment to the AI, and its settings
         self.ai_send_all = entry("Send all open comments to the AI", self.send_all_to_ai,
@@ -2934,26 +3440,12 @@ class PrecinctMakerDock(QgsDockWidget):
                                  "one after another")
         self.ai_settings_btn = entry("AI companion settings...", self.ai_settings,
                                      "Which AI answers the comments, its time limit and model; test it")
-
-        self.more_btn = QToolButton()
-        self.more_btn.setText("More \u25be")
-        self.more_btn.setAccessibleName("More fine-tune actions")
-        self.more_btn.setToolTip("Drag a boundary, Describe territories, Checked on the ground, Lock as final, "
-                                 "History and the AI companion")
-        self.more_btn.setMenu(self.more_menu)
-        # DelayedPopup + clicked -> showMenu, not InstantPopup: a click opens the menu at once either way, but Qt's
-        # accessible "Show Menu" action does nothing on an InstantPopup button (screen readers, the GUI tests)
-        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.DelayedPopup)
-        self.more_btn.clicked.connect(self.more_btn.showMenu)
-        self.more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.more_btn.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")   # the label has ▾
-        self.more_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)  # as wide as a button
-        self.more_btn.setMinimumHeight(self.review_btn.sizeHint().height())
-
-        self.finetune_buttons = Reflow([(self.give_btn, False), (self.change_btn, False), (self.merge_btn, False),
-                                        (self.comment_btn, False), (self.review_btn, False), (self.more_btn, False)])
-        return self.finetune_buttons
+        self.more_menu.addSeparator()
+        self.names_act = self.more_menu.addAction("Show names under the icons")
+        self.names_act.setToolTip("Words under every icon at the top of the panel, for anyone who prefers them")
+        self.names_act.setCheckable(True)
+        self.names_act.toggled.connect(self._show_names)
+        return self.more_menu
 
     def _fold_groups(self, drawn):
         for grp in self.groups.values():
@@ -3108,10 +3600,9 @@ class PrecinctMakerDock(QgsDockWidget):
             return False
         name = precincts._txt(f["BRGY"])
         QMessageBox.information(self, "COMELEC Cagayan QGIS", as_written(
-            f"{name} uses street blocks: its precinct shapes come from the blocks, so move blocks instead. Give land "
-            "(Fine-tune): draw around the blocks to move, then click the precinct that receives them. Or drag the "
-            "boundary (Fine-tune, More, Drag a boundary). To move a boundary by hand, turn street blocks off first "
-            "(Barangay group)."))
+            f"{name} uses street blocks: its precinct shapes come from the blocks, so move blocks instead. Give "
+            "land: draw around the blocks to move, then click the precinct that receives them. Or drag the boundary "
+            "(More, Drag a boundary). To move a boundary by hand, turn street blocks off first (Barangay group)."))
         return True
 
     # ------------------------------------------------------------------ drag a boundary (phase 2, #7)
@@ -3183,12 +3674,25 @@ class PrecinctMakerDock(QgsDockWidget):
         return r
 
     def _drag_say(self, text, level="info"):
-        """The drag tool's words. A refusal (a final precinct) goes to the message bar, not a window: it comes during a
-        mouse press, and a modal window there would swallow the release."""
+        """The drag tools' words. A refusal (a final precinct) goes to the message bar, not a window: it comes during a
+        mouse press, and a modal window there would swallow the release. Each replaces the one before: QGIS keeps a
+        warning until it is closed, and twelve refused drops had piled up as "11 more" (PES, 18 Dec 2026)."""
+        self._unsay()
+        bar = self.iface.messageBar()
         if level == "warning":
-            self.iface.messageBar().pushWarning("COMELEC Cagayan QGIS", bar_text(text))
+            bar.pushWarning("COMELEC Cagayan QGIS", bar_text(text))
         else:
-            self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(text))
+            bar.pushInfo("COMELEC Cagayan QGIS", bar_text(text))
+        self._said = bar.currentItem()
+
+    def _unsay(self):
+        """The drag tools' last words leave the message bar (a new message replaces them; a new drag makes them old)."""
+        old, self._said = getattr(self, "_said", None), None
+        try:
+            if old is not None and not sip.isdeleted(old):
+                self.iface.messageBar().popWidget(old)
+        except (RuntimeError, TypeError):     # closed by the EO meanwhile; or a test's stand-in bar
+            pass
 
     def _drag_hint(self, text):
         """The label by the cursor: the live estimate, or what the cursor is over; else the map mode's words."""
@@ -3214,8 +3718,79 @@ class PrecinctMakerDock(QgsDockWidget):
         if alive:
             item.setText(bar_text(text))
             return
+        self._unsay()                                  # a new drag: the last refusal is old news
         self._drag_msg = QgsMessageBar.createMessage("COMELEC Cagayan QGIS", bar_text(text))
         bar.pushWidget(self._drag_msg, Qgis.MessageLevel.Info, 0)
+
+    # ------------------------------------------------------------------ adjust boundary (1.5.0)
+    # The tool is tools/adjust_tool.py; a release runs one quick "adjust" plan through _run_plan (one Undo step, the
+    # lock check, the checks, the message with Undo). A big change is asked about first: Keep or Undo (decision 2).
+    def tool_adjust(self, source="button", prc=None, note=""):
+        """Adjust boundary: pick a precinct (`prc`, a number or a feature; else the one chosen in the Barangay list;
+        else the EO clicks one), then drag its anchor and bend points. `note`: the message shown (else how to use it).
+        Returns the tool, or None when it did not start."""
+        if not self._need_ws():
+            return None
+        canvas = self.iface.mapCanvas()
+        self.iface.setActiveLayer(self.ws.precincts)
+        self._adjust_tool = adjust_tool.AdjustBoundaryTool(
+            canvas, lambda: self.ws, source=source, apply=self._adjust_apply, confirm=self._adjust_confirm,
+            say=self._drag_say, hint=self._adjust_hint, status=self._drag_status, stop=self.stop_mode,
+            picked=self._adjust_picked)
+        self._set_tool(self._adjust_tool, "adjust")
+        if prc is None:
+            prc = self.prc_pick.currentData()
+        if prc is not None:
+            self._adjust_tool.pick(prc)
+        if not tip_seen("adjust"):
+            self.adjust_tip.setVisible(True)
+        ol = self._adjust_tool.ol
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(note or (
+            f"Adjust boundary of {ol.no}: drag a blue point; click a side to add a bend point; right-click a bend "
+            "point to remove it. Esc or Stop ends it." if ol is not None else
+            "Adjust boundary: click a precinct, or choose it in the Barangay list. Its points appear: drag them.")))
+        return self._adjust_tool
+
+    def _adjusting(self):
+        """The Adjust boundary tool is on."""
+        tool = getattr(self, "_adjust_tool", None)
+        return tool is not None and not sip.isdeleted(tool) and _same(self.iface.mapCanvas().mapTool(), tool)
+
+    def _menu_adjust(self, f):
+        """Right-click → Adjust its boundary: the tool, with this precinct picked."""
+        return self.tool_adjust(source="menu", prc=f)
+
+    def _adjust_picked(self, no):
+        """The tool picked precinct `no` (None: none): the line under the icons and the Barangay list name it."""
+        tool = getattr(self, "_adjust_tool", None)
+        if tool is None or sip.isdeleted(tool):
+            return
+        tool._pm_mode = mode_text("adjust_of", prc=no) if no else mode_text("adjust")
+        if _same(self.iface.mapCanvas().mapTool(), tool):
+            self._update_mode()
+        i = self.prc_pick.findData(no) if no else 0
+        if i >= 0 and i != self.prc_pick.currentIndex():
+            self.prc_pick.blockSignals(True)
+            self.prc_pick.setCurrentIndex(i)
+            self.prc_pick.blockSignals(False)
+
+    def _adjust_apply(self, plan, source):
+        r = self._run_plan(plan, source=source)
+        if r is not None:
+            self._tip_used(self.adjust_tip)
+        return r
+
+    def _adjust_confirm(self, plan):
+        """A big change (a voting center or sitio changes precinct, or a precinct gains or loses more than a quarter of
+        its land): Keep (True) or Undo (False), with the change on the map."""
+        return self._confirm(plan) == "do"
+
+    def _adjust_hint(self, text):
+        """The label by the cursor: the land gained and given, or what the cursor is over; else the map mode's words."""
+        if getattr(self, "hint", None) is None:
+            return
+        mode = getattr(getattr(self, "_adjust_tool", None), "_pm_mode", None)
+        self.hint.set_hint(text or (mode[1] if mode else ""))
 
     def zoom_to(self, rect, crs):
         canvas = self.iface.mapCanvas()
@@ -3269,6 +3844,10 @@ class PrecinctMakerDock(QgsDockWidget):
             if no else None
         if p is not None and p.hasGeometry():
             self.zoom_to(p.geometry().boundingBox(), self.ws.crs)
+            if self._adjusting():                   # adjust boundary (1.5.0): its points, not a yellow selection
+                self.iface.mapCanvas().flashGeometries([p.geometry()], self.ws.crs)
+                self._adjust_tool.pick(p)
+                return
             lyr.selectByIds([p.id()])
             self._picked = p.id()
             self.iface.mapCanvas().flashGeometries([p.geometry()], self.ws.crs)
@@ -3359,13 +3938,31 @@ class PrecinctMakerDock(QgsDockWidget):
         self._feature_form(lyr, lyr.getFeature(feature.id()))
         self.iface.mapCanvas().refresh()
 
-    def _feature_form(self, lyr, f):
+    def _feature_form(self, lyr, f, source="button"):
         """QGIS's form of a feature (Edit attributes). Its voting center list is searched by any part of the name
         or barangay, not only the start; a precinct whose voting center then differs from the POP gets the strong
-        warning (PES, 4 Dec 2026)."""
+        warning (PES, 4 Dec 2026). In EO mode (1.5.0-beta2) what a precinct's or a sitio's form changes is one Undo
+        step, saved at once when it closes; a final precinct is put back as it was. Full mode: as before (the yellow
+        line)."""
+        step = None
+        if not eo_mode.is_full() and self._role(lyr) in ("precincts", "places"):
+            try:
+                with Busy():
+                    step = quick.form_begin(self.ws, self._role(lyr), f)
+                    f = lyr.getFeature(step["fid"])        # as it is now that the pending edits are saved
+            except (ValueError, RuntimeError) as exc:
+                QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(str(exc)))
+                return
+            except Exception:  # noqa: BLE001 - nothing was changed: say so plainly
+                unexpected(self)
+                return
         before = precincts._txt(f["VC_NAME"]) if lyr is self.ws.precincts else None
         QTimer.singleShot(0, _search_anywhere)
         self.iface.openFeatureForm(lyr, f, False, True)
+        if step is not None:
+            if quick.form_changed(self.ws, step):
+                self._run_plan(quick.Plan("form", step=step), source=source)
+            return
         if before is None:
             return
         g = lyr.getFeature(f.id())
@@ -3395,14 +3992,14 @@ class PrecinctMakerDock(QgsDockWidget):
         self.iface.mapCanvas().refresh()
         self.refresh()
 
-    def _pick_precinct(self, prompt, action, mode=None):
+    def _pick_precinct(self, prompt, action, mode=None, icon=""):
         lyr = self._edit("precincts")
         if not lyr:
             return
         canvas = self.iface.mapCanvas()
         self._pick_tool = QgsMapToolIdentifyFeature(canvas, lyr)
         self._pick_tool.featureIdentified.connect(lambda f: self._say(action, lyr.getFeature(f.id())))
-        self._set_tool(self._pick_tool, mode or ("Pick a precinct", prompt.rstrip(".")))
+        self._set_tool(self._pick_tool, mode or ("Pick a precinct", prompt.rstrip(".")), icon=icon)
         self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(prompt))
 
     def _to_layer(self, geom, lyr):
@@ -3475,7 +4072,7 @@ class PrecinctMakerDock(QgsDockWidget):
             QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(plan.error))
             return
         # hard to reverse by hand, so it is shown first, asked once with a button named after the action (as a typed
-        # merge); Undo (top of this step) still puts everything back
+        # merge); Undo (at the top of the panel) still puts everything back
         if self._confirm(plan) != "do":
             return
         self._run_plan(plan)
@@ -3684,8 +4281,8 @@ class PrecinctMakerDock(QgsDockWidget):
         return g, g.distance(edge)
 
     # ------------------------------------------------------------------ right-click: act where you look (U5)
-    MENU_MAX = 9   # entries in a right-click menu at most (plan U5: 8), besides its title; + Change voting center...
-    #              (PES, 4 Dec 2026)
+    MENU_MAX = 10  # entries in a right-click menu at most (plan U5: 8), besides its title; + Change voting center...
+    #              (PES, 4 Dec 2026); + Adjust its boundary (the Adjust boundary plan, approved 18 Dec 2026)
 
     def _context_menu(self, menu, event):
         """Right-click on the map (U5): the actions for what is under the cursor, found by the same smart pick as
@@ -3754,7 +4351,8 @@ class PrecinctMakerDock(QgsDockWidget):
         if precincts._txt(f["PRC_NO"]).upper() in final:
             off = " (final: unlock first)"
             return [("Change number..." + off, None), ("Merge with a neighbour" + off, None),
-                    ("Give land to a neighbour" + off, None), ("Describe its territory" + off, None),
+                    ("Give land to a neighbour" + off, None), ("Adjust its boundary" + off, None),
+                    ("Describe its territory" + off, None),
                     ("Change voting center..." + off, None),
                     ("Checked on the ground..." + off, None),
                     ("Unlock...", lambda: self._say(lambda g: self.unlock_precinct(g, "menu"), f)),
@@ -3765,6 +4363,7 @@ class PrecinctMakerDock(QgsDockWidget):
                                             for n, m in near]),
                 ("Give land to a neighbour", [(f"{n} (final)", None) if n in final else
                                               (n, lambda n=n: self._menu_give(n)) for n, _m in near]),
+                ("Adjust its boundary", lambda: self._menu_adjust(f)),
                 ("Describe its territory", lambda: self._menu_describe(f)),
                 ("Change voting center...", lambda: self.change_voting_center(f)),
                 ("Checked on the ground...", lambda: self._say(lambda g: self._checked(g, "menu"), f)),
@@ -3807,7 +4406,7 @@ class PrecinctMakerDock(QgsDockWidget):
         """The feature's form (number, territory, voting center ...), editable like the Edit attributes button."""
         lyr = self._edit(role)
         if lyr is not None:
-            self._feature_form(lyr, lyr.getFeature(f.id()))
+            self._feature_form(lyr, lyr.getFeature(f.id()), source="menu")
             self.iface.mapCanvas().refresh()
 
     def change_voting_center(self, f, source="menu"):
@@ -4345,7 +4944,7 @@ class PrecinctMakerDock(QgsDockWidget):
         if job.outcome == "unsaved":
             n = len(job.dropped)
             text += (" The comment stays open" + (f", and so do the {n} that were waiting" if n else "") +
-                     ": send again with More, then Send all open comments to the AI (Fine-tune).")
+                     ": send again with More, then Send all open comments to the AI.")
             self.iface.messageBar().pushWarning("COMELEC Cagayan QGIS", bar_text(text))
         elif job.outcome == "cancelled":
             self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(text))
@@ -4552,7 +5151,7 @@ class PrecinctMakerDock(QgsDockWidget):
         btn = QPushButton("Undo")
         # its own name: QGIS's toolbar has an "Undo", and the panel's is "Undo last change"
         btn.setAccessibleName("Undo this change")
-        btn.setToolTip("Undo this change: the same as Undo at the top of step 2 (Draw)")
+        btn.setToolTip("Undo this change: the same as Undo at the top of the panel")
         btn.clicked.connect(lambda _c=False, sid=sid: _guarded(lambda: self._undo_from_message(sid), self))
         item.layout().addWidget(btn)
         self._message_undos = [(b, i) for b, i in self._message_undos if not sip.isdeleted(b)] + [(btn, sid)]
@@ -4564,16 +5163,16 @@ class PrecinctMakerDock(QgsDockWidget):
         bar.pushWidget(item, Qgis.MessageLevel.Warning if warn else Qgis.MessageLevel.Success, seconds)
 
     def _undo_from_message(self, sid):
-        """A message's Undo: the panel's Undo, as long as that change is still the newest (asked first: it was
-        saved). After another change it does nothing but say so."""
+        """A message's Undo: the panel's Undo, as long as that change is still the newest. After another change it does
+        nothing but say so."""
         if not self._need_ws():
             return False
         step = self._edit_step()
         last = snapshots.peek(self.ws)
         if step is not None or last is None or last["id"] != sid:
             self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "Something else was changed after that message. "
-                                             "Undo at the top of step 2 (Draw) says what it takes back now; History "
-                                             "lists the changes.")
+                                             "Undo at the top of the panel takes back the newest one; History lists "
+                                             "the changes.")
             self._update_edit_state()
             return False
         return self.undo()
@@ -4647,7 +5246,7 @@ class PrecinctMakerDock(QgsDockWidget):
             plan.args.setdefault("key", precincts.brgy_key(f))
             plan.args.setdefault("brgy", precincts._txt(f["BRGY"]))
             self._run_plan(plan, area=self._to_layer(poly, lyr), source=source)
-            self.stop_mode()   # one area per command
+            self.stop_mode(done=True)   # one area per command
         self._area_tool = AreaTool(canvas, drawn)
         self._set_tool(self._area_tool, "give_to", to=plan.args.get("to", "the precinct"))
         self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(f"{plan.summary}. It is done as soon as you "
@@ -4663,32 +5262,110 @@ class PrecinctMakerDock(QgsDockWidget):
         if self._edit(role):
             self.iface.actionAddFeature().trigger()
 
-    def tool_move_vc(self):
-        """Move a voting center (1.4.0): QGIS's vertex tool on the voting centers; in EO mode only the point moves."""
-        if self._edit("voting_centers"):
+    def tool_move_vc(self, source="button"):
+        """Move a voting center (1.4.0). In EO mode (1.5.0-beta2): press its point, drag it to its building, release; it
+        is saved at once, one Undo step (tools/point_tool.py). In full mode, QGIS's vertex tool on the voting centers,
+        as before (the yellow line). Returns the tool in EO mode, else None."""
+        if not self._edit("voting_centers"):
+            return None
+        if eo_mode.is_full():
             self.iface.actionVertexTool().trigger()
+            return None
+        self._point_tool = point_tool.MoveVotingCenterTool(
+            self.iface.mapCanvas(), lambda: self.ws, source=source, apply=self._point_apply, say=self._drag_say,
+            hint=self._point_hint, stop=self.stop_mode)
+        self._set_tool(self._point_tool, "move_vc")
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "Press a voting center's point, drag it to its "
+                                         "building and release: it is saved at once, and Undo reverses it. Esc or Stop "
+                                         "ends it.")
+        return self._point_tool
+
+    def _point_apply(self, plan, source):
+        return self._run_plan(plan, source=source)
+
+    def _point_hint(self, text):
+        """The label by the cursor while a voting center is moved: the tool's words, else the map mode's."""
+        if getattr(self, "hint", None) is None:
+            return
+        mode = getattr(getattr(self, "_point_tool", None), "_pm_mode", None)
+        self.hint.set_hint(text or (mode[1] if mode else ""))
+
+    def tool_sitio(self, source="button"):
+        """Add sitio / purok. In EO mode (1.5.0-beta2): click where it is, then its name and type; it is saved at once,
+        one Undo step, and the tool stays on for the next one. In full mode, QGIS's own Add feature tool, as before.
+        Returns the tool in EO mode, else None."""
+        if eo_mode.is_full():
+            self.tool_add("places")
+            return None
+        if not self._edit("places"):
+            return None
+        tool = self._sitio_tool = point_tool.ClickTool(
+            self.iface.mapCanvas(), stop=self.stop_mode,
+            clicked=lambda at, s=source: _guarded(lambda: self._sitio_clicked(at, s), self))
+        self._set_tool(tool, "sitio")
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "Click where the sitio or purok is, then type its "
+                                         "name. It is saved at once, and Undo reverses it. Esc or Stop ends it.")
+        return tool
+
+    def _sitio_clicked(self, pt, source="button"):
+        """Ask the name and type of the sitio / purok at `pt` (map coordinates), then add it: one Undo step, saved at
+        once. Returns quick.run's result, or None (cancelled, or refused with the reason)."""
+        if not self._need_ws():
+            return None
+        ws = self.ws
+        tr = QgsCoordinateTransform(self.iface.mapCanvas().mapSettings().destinationCrs(), ws.places.crs(),
+                                    QgsProject.instance())
+        xy = tr.transform(pt)
+        b = quick._barangay(ws, at=QgsGeometry.fromPointXY(xy))
+        if b is None:
+            QMessageBox.warning(self, "COMELEC Cagayan QGIS", "That place is outside the town's barangays: click "
+                                "inside the area.")
+            return None
+        name, kind, ok = ask_place(self, precincts._txt(b["BRGY"]))
+        if not ok:
+            return None
+        plan = quick.plan_add_place(ws, name, kind, xy)
+        if not plan.ok:
+            QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(plan.error))
+            return None
+        return self._run_plan(plan, source=source)
 
     # ------------------------------------------------------------------ the map mode (Part 3A, 6)
-    def _set_tool(self, tool, key, **names):
-        """Put one of the panel's own map tools on; the mode line and the hint by the cursor say what a click does.
-        key: a MODES key, or (what is on, what a click does)."""
+    def _set_tool(self, tool, key, icon="", **names):
+        """Put one of the panel's own map tools on; the line under the icons and the hint by the cursor say what a click
+        does, and its icon is marked. key: a MODES key; or (what is on, what a click does), with its icon's key."""
         tool._pm_mode = key if isinstance(key, tuple) else mode_text(key, **names)
+        tool._pm_icon = icon or (MODE_ICON.get(key, "") if isinstance(key, str) else "")
+        tool._pm_layer = self.ws.precincts if self.ws else None       # the map it works on (_works)
         self.iface.mapCanvas().setMapTool(tool)
         self._update_mode()
 
+    def _works(self, tool):
+        """This map tool can be used: it still exists and, for one of the panel's own, so does the map it was started
+        on (QGIS's pick tools would otherwise read a layer that is gone, and QGIS would close)."""
+        if tool is None or sip.isdeleted(tool):
+            return False
+        if not getattr(tool, "_pm_mode", None):
+            return True
+        lyr = getattr(tool, "_pm_layer", None)
+        return bool(self.ws) and lyr is not None and not sip.isdeleted(lyr) and _same(lyr, self.ws.precincts)
+
+    def _qgis_mode(self, tool):
+        """One of QGIS's own tools on a map of the workspace: (its mode, the map it works on), or ("", "")."""
+        role = self._role(self.iface.activeLayer()) if self.ws else ""
+        act = tool.action() if role else None
+        key = next((k for name, k in QGIS_MODES if _same(act, getattr(self.iface, name, lambda: None)())), "")
+        return (key, role) if key else ("", "")
+
     def _mode_of(self, tool):
         """(what is on, what a click does) for the map tool, or None when it changes nothing on the workspace."""
-        if tool is None or sip.isdeleted(tool):
+        if not self._works(tool):
             return None
         own = getattr(tool, "_pm_mode", None)
         if own:
             return own
-        role = self._role(self.iface.activeLayer()) if self.ws else ""
-        if not role:
-            return None
-        act = tool.action()
-        key = next((k for name, k in QGIS_MODES if _same(act, getattr(self.iface, name, lambda: None)())), None)
-        if key is None:
+        key, role = self._qgis_mode(tool)
+        if not key:
             return None
         one, many = self.THINGS.get(role, ("thing", "things"))
         if key == "add":
@@ -4697,30 +5374,106 @@ class PrecinctMakerDock(QgsDockWidget):
             key = "vertex_other"
         return mode_text(key, one=one, many=many)
 
+    def _icon_of(self, tool):
+        """The strip's icon this map tool belongs to ("" = none: a button of step 2, More, QGIS's own toolbar)."""
+        if not self._works(tool):
+            return ""
+        if self._is_hand(tool):
+            return "hand"
+        return getattr(tool, "_pm_icon", "") or QGIS_ICON_OF.get(self._qgis_mode(tool), "")
+
+    def _is_hand(self, tool):
+        """QGIS's Pan tool, whoever put it on."""
+        if tool is None or sip.isdeleted(tool):
+            return False
+        return isinstance(tool, QgsMapToolPan) or _same(tool.action(), self.iface.actionPan())
+
     def _map_tool_set(self, new=None, *_old):
+        """The map has another tool: the panel's, QGIS's or another add-on's. H goes back to the last one that was
+        neither the hand nor the magnifier."""
+        if new is not None and not self._is_hand(new):
+            self._hand = False
+            if not isinstance(new, QgsMapToolZoom) and new is not self._last_tool:
+                self._forget_tool()
+                self._last_tool = new
         self._update_mode(tool=new)
 
+    def _forget_tool(self):
+        """H has nothing to go back to: another tool was chosen, the last one has done its work, or its map closed."""
+        tool, self._last_tool = self._last_tool, None
+        if isinstance(tool, AreaTool) and not sip.isdeleted(tool):
+            tool.cancel()                 # the clicks it kept while the hand was on
+
+    def toggle_hand(self):
+        """H, or the hand's icon: the hand, to move the map; again: back to the tool that was on, as it was (the PES's
+        wish of 18 December 2026). Nothing happens in the middle of a drag, or while a change is being written."""
+        canvas = self.iface.mapCanvas()
+        tool = canvas.mapTool()
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton or getattr(tool, "state", "") == "working":
+            return
+        if self._is_hand(tool):
+            if self._works(self._last_tool):
+                canvas.setMapTool(self._last_tool)
+            return
+        area = tool if isinstance(tool, AreaTool) else None
+        if area is not None:
+            area.keep = True              # the land drawn so far stays on the map
+        self._hand = True
+        self.iface.actionPan().trigger()
+        if area is not None:
+            area.keep = False
+        self._tip_used(self.strip_tip)
+        self._update_mode()
+
     def _update_mode(self, *_, tool=None):
+        """The line under the icons, the marked icon and the hint by the cursor follow the map tool."""
         if getattr(self, "mode_line", None) is None:
             return
+        mode, back, icon = None, "", ""
         try:
-            mode = self._mode_of(tool if tool is not None else self.iface.mapCanvas().mapTool())
+            tool = tool if tool is not None else self.iface.mapCanvas().mapTool()
+            mode, icon = self._mode_of(tool), self._icon_of(tool)
+            if self._hand and icon == "hand" and self._works(self._last_tool):
+                back = (self._mode_of(self._last_tool) or ("the tool you were using",))[0]
         except RuntimeError:   # the tool was deleted meanwhile
-            mode = None
-        self.mode_line.show_mode(mode)
+            pass
+        self.mode_line.show_mode(mode, back)
+        # the tip gives its place to the Now line and comes back after it: a laptop's screen is too short for both
+        self.strip_tip.setVisible(self.mode_line.isHidden() and not tip_seen("strip"))
+        self.strip.mark(icon)
         if getattr(self, "hint", None) is not None:
             self.hint.set_hint(mode[1] if mode else "")
 
-    def stop_mode(self):
-        """Stop: back to moving the map (Pan)."""
+    def stop_mode(self, done=False):
+        """Stop: back to moving the map (Pan). H still brings the tool back; done=True: it has done its work, or its map
+        is closed, so it stays off."""
         canvas = self.iface.mapCanvas()
         tool = canvas.mapTool()
+        self._hand = False
         try:
             self.iface.actionPan().trigger()
         except (AttributeError, RuntimeError):
             pass
         if tool is not None and _same(canvas.mapTool(), tool):   # no Pan on the toolbar: just take the tool off
             canvas.unsetMapTool(tool)
+        if done:
+            self._forget_tool()
+        self._update_mode()
+
+    def _stop_or_back(self):
+        """The button of the line under the icons: Stop, or Back while H has the hand on."""
+        if self._hand:
+            self.toggle_hand()
+        else:
+            self.stop_mode()
+
+    def _tools_follow_map(self):
+        """On every refresh: a tool of the panel goes with the map it was started on."""
+        if self._last_tool is not None and not self._works(self._last_tool):
+            self._forget_tool()
+        tool = self.iface.mapCanvas().mapTool()
+        if tool is not None and not sip.isdeleted(tool) and not self._works(tool):
+            self.stop_mode(done=True)
         self._update_mode()
 
     def _escape(self):
@@ -4729,12 +5482,16 @@ class PrecinctMakerDock(QgsDockWidget):
         tool = self.iface.mapCanvas().mapTool()
         if tool is None or not getattr(tool, "_pm_mode", None):
             return False
-        if isinstance(tool, (AreaTool, drag_tool.DragBoundaryTool)) and tool.cancel():   # drag: phase 2, #7
-            return True
+        if isinstance(tool, (adjust_tool.AdjustBoundaryTool, point_tool.MoveVotingCenterTool)) \
+                and tool.state == "working":
+            return True                   # a change being written: Esc waits (the tool ends back at waiting)
+        if isinstance(tool, (AreaTool, drag_tool.DragBoundaryTool, adjust_tool.AdjustBoundaryTool,
+                             point_tool.MoveVotingCenterTool)) and tool.cancel():
+            return True                   # drag: phase 2, #7; adjust boundary: 1.5.0; a voting center: 1.5.0-beta2
         self.stop_mode()
         return True
 
-    # ------------------------------------------------------------------ one Undo; Save edits; unsaved changes
+    # ------------------------------------------------------------------ one Undo; unsaved changes: Save, Discard
     THINGS = {"precincts": ("precinct", "precincts"), "voting_centers": ("voting center", "voting centers"),
               "places": ("sitio / purok", "sitios / puroks"), "roads": ("road", "roads"),
               "barangays": ("barangay", "barangays"), "aor": ("town boundary", "town boundary"),
@@ -4786,11 +5543,10 @@ class PrecinctMakerDock(QgsDockWidget):
 
     def undo(self):
         """One Undo for everything. First the newest unsaved step of a workspace layer (drawing; as Ctrl+Z on the
-        map); when nothing is unsaved, the last command or fine-tune action (saved: you are asked first).
-        True when something was undone."""
+        map); when nothing is unsaved, the last saved step (asked first only when Redo cannot put it back). True when
+        something was undone."""
         if not self._need_ws():
             return False
-        self._tip_used(self.undo_tip)
         step = self._edit_step()
         if step is not None:
             lyr, what = step
@@ -4807,7 +5563,9 @@ class PrecinctMakerDock(QgsDockWidget):
                 self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "Nothing to undo.")
             self._update_edit_state()
             return False
-        if self._ask_undo(plan):
+        # no question when Redo can take the Undo back (the PES's decision 2, 18 December 2026); still asked for a
+        # whole-town step, edits made since, and a step Redo cannot take back yet
+        if (plan.args.get("redo_ok") and not plan.args["edited_since"]) or self._ask_undo(plan):
             if self._run_plan(plan) is None:
                 return False
             # Undo of the AI companion's change puts its comment back as it was then, AI WORKING: with no job on it
@@ -4817,7 +5575,7 @@ class PrecinctMakerDock(QgsDockWidget):
         return False
 
     def _ask_undo(self, plan):
-        """Undoing a saved command is hard to take back: say what goes back, and what else, then ask."""
+        """An Undo that Redo cannot take back: say what goes back, and what else, then ask."""
         a = plan.args
         text = (f"Undo '{a['label']}'?\n\nThe precincts of {a['brgy']} and their POP data go back to how they were "
                 f"before it ({a['created']}).")
@@ -4836,6 +5594,63 @@ class PrecinctMakerDock(QgsDockWidget):
         exec_dialog(box)
         return box.clickedButton() is yes
 
+    def _redo_edit_step(self):
+        """A workspace layer whose unsaved drawing Undo took back (QGIS's own redo): (layer, step in plain words), or
+        None. The active layer first."""
+        if not self.ws:
+            return None
+        act = self.iface.activeLayer()
+        act_id = act.id() if isinstance(act, QgsMapLayer) and not sip.isdeleted(act) else None
+        best = None
+        for i, lyr in enumerate(self.ws.layers.values()):
+            try:
+                stack = lyr.undoStack()
+                if stack is None or not stack.canRedo():
+                    continue
+                rank, text = (lyr.id() == act_id, -i), stack.redoText()
+            except RuntimeError:   # the layer was removed from the project
+                continue
+            if best is None or rank > best[0]:
+                best = (rank, lyr, text)
+        return (best[1], self._plain_step(best[1], best[2])) if best else None
+
+    def redo(self):
+        """Redo (1.5.0-beta2): first QGIS's own redo of unsaved drawing that Undo took back (as Ctrl+Shift+Z on the
+        map), else the last change Undo took back: put back at once, without a question (it can be undone again).
+        True when something was redone."""
+        if not self._need_ws():
+            return False
+        step = self._redo_edit_step()
+        if step is not None:
+            lyr, what = step
+            lyr.undoStack().redo()
+            self.iface.mapCanvas().refresh()
+            self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(f"Redone: {what}."))
+            self._update_edit_state()
+            return True
+        plan = quick.plan_for(self.ws, "redo")
+        if not plan.ok:   # nothing to redo, a step that cannot be redone yet, or a final precinct in the way
+            (self.iface.messageBar().pushWarning if plan.locked else self.iface.messageBar().pushInfo)(
+                "COMELEC Cagayan QGIS", bar_text(plan.error))
+            self._update_edit_state()
+            return False
+        return self._run_plan(plan) is not None
+
+    def _before_save(self, lyr, *_):
+        """This workspace layer is about to be saved: does the save write anything (Redo ends then: _after_save)?"""
+        changed = lyr.isModified() and not snapshots.writing()
+        (self._saving.add if changed else self._saving.discard)(lyr.id())
+
+    def _after_save(self, lid, *_):
+        """Anything else saved ends Redo (build plan): QGIS's own drawing, a tool that saves; not Undo's or
+        Redo's own saves (snapshots.own_writes)."""
+        if lid in self._saving:
+            self._saving.discard(lid)
+            try:
+                snapshots.end_redo(self.ws)
+            except Exception as exc:  # noqa: BLE001 - Redo then refuses on its own check (full_signature)
+                log_warning(f"Redo could not be ended after a save: {exc}")
+
     def save_edits(self):
         if not self.ws:
             return
@@ -4848,7 +5663,7 @@ class PrecinctMakerDock(QgsDockWidget):
             QMessageBox.warning(self, "COMELEC Cagayan QGIS", as_written(
                 "Some changes could not be written to the workspace "
                 "file:\n" + "\n".join(failed) + "\n\nClose any other program that has the file open "
-                "and check that it is not read-only, then press Save edits again."))
+                "and check that it is not read-only, then press Save again."))
         else:
             self.iface.messageBar().pushSuccess("COMELEC Cagayan QGIS", "All edits saved to the workspace.")
         self.refresh()
@@ -4873,7 +5688,7 @@ class PrecinctMakerDock(QgsDockWidget):
                 return
             for role, lyr in self.ws.layers.items():
                 if lyr.isEditable():
-                    lyr.rollBack(role != "precincts")   # the precinct layer stays editable, as after Save edits
+                    roll_back(lyr, role != "precincts")   # the precinct layer stays editable, as after Save
             self.iface.mapCanvas().refresh()
             self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", bar_text(
                 f"Unsaved changes to the {things} discarded."))
@@ -4891,6 +5706,8 @@ class PrecinctMakerDock(QgsDockWidget):
                                                                      "afterCommitChanges", "afterRollBack",
                                                                      "editingStarted", "editingStopped")]
             conns.append((lyr.undoStack(), "indexChanged", functools.partial(self._stack_moved, lid)))
+            conns.append((lyr, "beforeCommitChanges", functools.partial(self._before_save, lyr)))   # Redo ends ...
+            conns.append((lyr, "afterCommitChanges", functools.partial(self._after_save, lid)))     # ... at a save
             if lyr is self.ws.precincts:            # a precinct selected on the map shows in the Barangay group's list
                 conns.append((lyr, "selectionChanged", self._selection_to_pick))
                 # a precinct drawn, merged or deleted and saved, even with QGIS's own Save: Needs your attention
@@ -4921,6 +5738,28 @@ class PrecinctMakerDock(QgsDockWidget):
     def _edits_changed(self, *_):
         self._edits_timer.start()
 
+    def _update_redo(self):
+        """The Redo button says what it will put back, or why it cannot (1.5.0-beta2)."""
+        text, title, words = "Nothing to redo", "Redo", "Undo has taken nothing back since the last change."
+        enabled = False
+        try:
+            step = self._redo_edit_step()
+            nxt = None if step or not self.ws else snapshots.peek_redo(self.ws)
+        except Exception:  # noqa: BLE001 - the label helps; it must never break the panel
+            step = nxt = None
+            text, words, enabled = "Redo", "Redo what Undo took back.", True
+        if step:
+            text, title = f"Redo: {self._short(step[1])}", f"Redo: {step[1]}"
+            words = "An unsaved change that Undo took back. As Ctrl+Shift+Z on the map does."
+            enabled = True
+        elif nxt:
+            text, title, enabled = f"Redo: {self._short(nxt['label'])}", f"Redo: {nxt['label']}", nxt["ok"]
+            words = (f"Puts it back in {nxt['brgy']}: Undo took it back. Saved at once, and Undo can take it back again."
+                     if enabled else f"It cannot be redone yet: {nxt['why']}.")
+        self.redo_btn.setText(text)
+        self.redo_btn.hint(title, words)
+        self.redo_btn.setEnabled(enabled)
+
     def _update_edit_state(self):
         """The Undo button says what it will undo; the 'Unsaved changes' line shows while anything is unsaved."""
         if not hasattr(self, "undo_btn"):
@@ -4936,35 +5775,35 @@ class PrecinctMakerDock(QgsDockWidget):
         if pending:
             self.unsaved_label.setText(f"<b>Unsaved changes</b> to the {' and '.join(pending)}: not in the "
                                        "workspace file yet.")
-        text, tip, enabled = "Nothing to undo", "Nothing to undo: no unsaved change and no command to undo.", False
+        text, title, words = "Nothing to undo", "Undo", "There is no change to undo."
+        enabled = False
         try:
             step = self._edit_step()
             last = None if step or not self.ws else snapshots.peek(self.ws)
         except Exception:  # noqa: BLE001 - the label helps; it must never break the panel
             step = last = None
-            text, tip, enabled = "Undo", "Undo the last change", True
+            text, words, enabled = "Undo", "Undo the last change.", True
         if step:
-            text = f"Undo: {self._short(step[1])}"
-            tip = (f"Undo the last unsaved change: {step[1]}. Drawing is undone one step at a time, as Ctrl+Z on "
-                   "the map does.")
+            text, title = f"Undo: {self._short(step[1])}", f"Undo: {step[1]}"
+            words = "An unsaved change. Drawing is undone one step at a time, as Ctrl+Z on the map does."
             enabled = True
         elif last:
-            text = f"Undo: {self._short(last['label'])}"
-            tip = (f"Put the precincts of {last['brgy']} back as they were before '{last['label']}' "
-                   f"({last['created']}). It was saved, so you are asked first.")
+            text, title = f"Undo: {self._short(last['label'])}", f"Undo: {last['label']}"
+            words = (f"Puts the precincts of {last['brgy']} back as they were before it ({last['created']}). " +
+                     ("It changed the whole town, so you are asked first." if last["town"] else
+                      "You are asked first when Redo cannot put it back."))
             enabled = True
         self.undo_btn.setText(text)
-        self.undo_btn.setToolTip(as_written(tip))   # the change's words and its barangay, as written
-        self.undo_btn.setAccessibleDescription(tip)
+        self.undo_btn.hint(title, words)
         self.undo_btn.setEnabled(enabled)
-        self.undo_row.relayout()                   # the label's longest word sets how narrow the row can be
+        self._update_redo()
         # a message's Undo works only while its change is the newest one (U7)
         newest = last["id"] if last and not step else None
         self._message_undos = [(b, i) for b, i in self._message_undos if not sip.isdeleted(b)]
         for b, i in self._message_undos:
             b.setEnabled(i == newest)
-            b.setToolTip("Undo this change: the same as Undo at the top of step 2 (Draw)" if i == newest else
-                         "Something else was changed after this: use Undo at the top of step 2 (Draw)")
+            b.setToolTip("Undo this change: the same as Undo at the top of the panel" if i == newest else
+                         "Something else was changed after this: use Undo at the top of the panel")
         w = self.history_window
         if w is not None and not sip.isdeleted(w) and w.isVisible():
             try:
@@ -5012,7 +5851,7 @@ class PrecinctMakerDock(QgsDockWidget):
         v.addWidget(self.pop_status)
         self._pop_sha = (None, None, "")   # (path, mtime, sha256) of the last POP file looked at
         self._pop_cache = (None, None, {}, False)   # ((gpkg, pop_stamp), pop, meta, trusted): _pop_state
-        self.summary = QTableWidget(0, 4)
+        self.summary = VotersList(0, 4)
         self.summary.setHorizontalHeaderLabels(["Barangay", "Mother", "Spin-off", "Voters"])
         self.summary.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hh = self.summary.horizontalHeader()
@@ -5033,7 +5872,7 @@ class PrecinctMakerDock(QgsDockWidget):
         if i < 0:
             return False
         self.brgy.setCurrentIndex(i)
-        self.tabs.setCurrentIndex(1)
+        self.open_page(1)
         self.zoom_brgy()
         return True
 
@@ -5123,19 +5962,19 @@ class PrecinctMakerDock(QgsDockWidget):
             return
         bar = self.iface.messageBar()
         if entry["kind"] == "no_brgy":
-            self.tabs.setCurrentIndex(2)
+            self.open_page(2)
             bar.pushInfo("COMELEC Cagayan QGIS", bar_text(
                 f"{entry['prc']}: the POP gives no barangay for this precinct. Add it "
                 "in the POP, then import it again. Press Check POP file... to see the POP's rows."))
             return
         if entry["kind"] == "off_map":
-            self.tabs.setCurrentIndex(2)
+            self.open_page(2)
             bar.pushInfo("COMELEC Cagayan QGIS", bar_text(
                 f"{entry['prc']}: its barangay ({entry['brgy']}) is not on the map. "
                 "Press Check POP file... to see the barangay's code in the POP."))
             return
         if entry["kind"] == "conflict":
-            self.tabs.setCurrentIndex(2)
+            self.open_page(2)
             bar.pushInfo("COMELEC Cagayan QGIS", bar_text(
                 f"{entry['prc']}: {entry['brgy']} is on the map, but the POP's "
                 "barangay code and name for this precinct disagree. Correct the code or the name in the POP, "
@@ -5144,7 +5983,7 @@ class PrecinctMakerDock(QgsDockWidget):
         if entry["fid"] is not None:
             self._go_draw(entry["fid"])
         else:
-            self.tabs.setCurrentIndex(1)
+            self.open_page(1)
         if entry["kind"] == "gone":
             p = self.ws.precincts.getFeature(entry["pfid"]) if entry["pfid"] is not None else None
             if p is not None and p.isValid() and p.hasGeometry():
@@ -5318,8 +6157,8 @@ class PrecinctMakerDock(QgsDockWidget):
                      "their own.</p>")
         if rep["skipped_values"]:
             html += "<p>Not recognized as precinct numbers: " + html_escape(", ".join(rep["skipped_values"])) + "</p>"
-        html += ("<p>Undo (top of step 2, Draw) reverses this import: every precinct, the POP and the final marks as "
-                 "they were.</p>")
+        html += ("<p>Undo (at the top of the panel) reverses this import: every precinct, the POP and the final marks "
+                 "as they were.</p>")
         exec_dialog(ReportDialog("COMELEC Cagayan QGIS - POP import", html, self))
         if rep.get("undo_id") is not None:
             n = rep["updated_polygons"]
@@ -5343,7 +6182,7 @@ class PrecinctMakerDock(QgsDockWidget):
     def renumber(self):
         """Renumber precincts. With a POP, the POP kept in the workspace is renumbered too, both are saved at once and
         the panel's one Undo takes both back (quick.renumber_all); it waits until every POP precinct is drawn.
-        Without a POP, the new numbers are unsaved edits: Save edits keeps them, Undo takes them back."""
+        Without a POP, the new numbers are unsaved edits: Save on the yellow line keeps them, Undo takes them back."""
         if not self._need_ws():
             return
         pop = pop_table.load(self.ws.gpkg)
@@ -5378,8 +6217,8 @@ class PrecinctMakerDock(QgsDockWidget):
         if not plan:
             QMessageBox.information(self, "COMELEC Cagayan QGIS", "There are no precincts to number yet.")
             return
-        note = ("The POP kept in this workspace follows the new numbers. Both are saved at once; Undo (top of step 2) "
-                "puts the old numbers back." if pop else "")
+        note = ("The POP kept in this workspace follows the new numbers. Both are saved at once; Undo (at the top of "
+                "the panel) puts the old numbers back." if pop else "")
         if not exec_dialog(RenumberDialog(plan, self, note)):
             return
         if pop:
@@ -5398,7 +6237,7 @@ class PrecinctMakerDock(QgsDockWidget):
             n = precincts.apply_renumbering(self.ws, plan)
             self.iface.messageBar().pushSuccess(
                 "COMELEC Cagayan QGIS", bar_text(
-                    f"{n} precincts renumbered. Review them, then press Save edits (step 2)."))
+                    f"{n} precincts renumbered. Review them, then press Save on the yellow line."))
         self.refresh()
 
     def merge_undrawn(self, choices=None):
@@ -5440,7 +6279,9 @@ class PrecinctMakerDock(QgsDockWidget):
                 it = QTableWidgetItem("" if val in (None, "") or str(val) == "NULL" else str(val))
                 if c == 0:
                     it.setData(Qt.ItemDataRole.UserRole, fid)   # the double-click goes to this barangay
+                    it.setToolTip(as_written(f"{val}. Double-click to draw in it (step 2)."))
                 self.summary.setItem(r, c, it)
+        self.summary.fit()
         self._fill_pop_status(order)
 
     # ------------------------------------------------------------------ tab 4: check
@@ -5487,7 +6328,7 @@ class PrecinctMakerDock(QgsDockWidget):
                             (_button("Save report (HTML)", self.save_report), False)]))
         self.cards = QLabel()
         v.addWidget(self.cards)
-        self.results = QTableWidget(0, 4)
+        self.results = CheckList(0, 4)
         self.results.setHorizontalHeaderLabels(["Severity", "Barangay", "Precinct", "Finding"])
         self.results.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.results.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -5495,7 +6336,6 @@ class PrecinctMakerDock(QgsDockWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.results.verticalHeader().setVisible(False)
-        self.results.setWordWrap(True)
         self.results.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.results.cellDoubleClicked.connect(self._goto_issue)
         v.addWidget(self.results, 1)
@@ -5542,8 +6382,10 @@ class PrecinctMakerDock(QgsDockWidget):
                     f = QFont()
                     f.setBold(True)
                     it.setFont(f)
+                elif c == 3:
+                    it.setData(Qt.ItemDataRole.UserRole, it.text())
                 self.results.setItem(r, c, it)
-        self.results.resizeRowsToContents()
+        self.results.fit()
         self.refresh()
 
     def _goto_issue(self, row, _col):
@@ -5616,7 +6458,7 @@ class PrecinctMakerDock(QgsDockWidget):
         # the layouts of 1.2 move, unchanged, into a folded group (feature plan, section 4): the atlas comes first
         # (the plan's "Other maps and layouts (for experts)" did not fit a 306 px panel: a group title never wraps)
         exp = self._group("maps_experts", "Other maps (for experts)", fold_when_drawn=True)
-        ev = QVBoxLayout(exp)
+        ev = QVBoxLayout(exp.inner)
         ev.setContentsMargins(4, 4, 4, 4)
         ev.addWidget(_wrap("Make the print layouts. They stay editable in <i>Project › Layout Manager</i>, so you "
                            "can still adjust them by hand as taught in Chapter 7 of the manual."))
@@ -6069,8 +6911,13 @@ class PrecinctMakerDock(QgsDockWidget):
         return w
 
     # ------------------------------------------------------------------ teach in place (Part 3A, 10)
+    def hideEvent(self, event):  # noqa: N802 - Qt override
+        super().hideEvent(event)
+        self._h_key.setEnabled(not self.isHidden())        # closed; not only behind another panel's tab
+
     def showEvent(self, event):  # noqa: N802 - Qt override
         super().showEvent(event)
+        self._h_key.setEnabled(True)
         if not getattr(self, "_whats_new_checked", False):   # once per QGIS session, after the panel is up
             self._whats_new_checked = True
             QTimer.singleShot(0, self._whats_new_once)
@@ -6121,17 +6968,19 @@ class PrecinctMakerDock(QgsDockWidget):
         return dlg
 
     def show_tips_again(self):
-        """The tips, and step 2's groups as on a new computer (U6): every tester of a shared laptop starts alike."""
+        """The tips, and step 2's groups as on a new computer (U6): every tester of a shared laptop starts alike. Clean
+        view is off: it hides the tips."""
+        if self.clean:
+            self.toggle_clean()
         reset_tips()
-        for tip in (self.undo_tip, self.command_tip, self.more_tip, self.pop_tip, self.atlas_tip):
+        for tip in (self.strip_tip, self.command_tip, self.pop_tip, self.atlas_tip):
             tip.again()
-        self.apply_mode()                           # EO mode: the command box's tip stays hidden
+        self._update_mode()                        # the first one waits while a tool is on
         QgsSettings().remove(GROUP_STATE.rstrip("/"))
         self._fold_groups(bool(self.ws and self.ws.precincts.featureCount() > 0))
         self._brgy_changed()                        # the street-blocks tip, where a barangay uses them (phase 2)
-        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "The tips about the new features show again: in "
-                                         "2 Draw (Undo, the command box, More) and in the comment window. The groups "
-                                         "of 2 Draw open and fold as on a new computer.")
+        self.iface.messageBar().pushInfo("COMELEC Cagayan QGIS", "The tips show again, and the groups open and fold as "
+                                         "on a new computer.")
 
     @staticmethod
     def _tip_used(tip):
@@ -6153,7 +7002,11 @@ class PrecinctMakerDock(QgsDockWidget):
                 self._reset_stale_ai()
         for i in range(1, 5):
             self.tabs.setTabEnabled(i, self.ws is not None)
-        self.progress.setVisible(self.ws is not None)
+        for key, icon in self.strip.icons.items():     # the hand and More work without a map
+            if key not in ("hand", "undo", "redo"):
+                icon.setEnabled(self.ws is not None)
+        self.vc_more.setEnabled(self.ws is not None)
+        self._show_words()
         self._watch()
         self._update_edit_state()
         self._update_review_count()
@@ -6161,6 +7014,7 @@ class PrecinctMakerDock(QgsDockWidget):
             self.status.setText("No workspace in this project. Start with <b>1 Setup</b>." if eo_mode.is_full() else
                                 "No kit open.")
             self.attention.fill([])
+            self._tools_follow_map()
             self.eo_steps.refresh(changed)
             return
         workspace.activate(self.ws)
@@ -6187,7 +7041,7 @@ class PrecinctMakerDock(QgsDockWidget):
         self._fill_summary()
         self._fill_atlas_scope()
         self._atlas_stale_check()
-        self._update_mode()   # a workspace opened or closed: QGIS's tools on its maps are modes, or no longer
+        self._tools_follow_map()   # a map opened or closed: QGIS's tools on its layers are modes, or no longer
         self.eo_steps.refresh(changed)   # EO mode: the status card or the step follows
 
     def closeEvent(self, event):  # noqa: N802 - Qt override
@@ -6206,6 +7060,8 @@ class PrecinctMakerDock(QgsDockWidget):
         return super().eventFilter(obj, event)
 
     def cleanup(self):
+        self._h_key.setEnabled(False)          # a key of QGIS's window, not of the panel: it goes with the add-on
+        self._h_key.deleteLater()
         try:
             self.iface.mapCanvas().contextMenuAboutToShow.disconnect(self._context_menu)
         except (TypeError, RuntimeError, AttributeError):

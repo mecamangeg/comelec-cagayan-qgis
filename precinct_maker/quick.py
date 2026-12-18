@@ -23,6 +23,13 @@
   area_check(ws, area, to, scope=None) -> {...}        can this area go to that precinct? (an AI area proposal)
   point_check(ws, vc_fid, point) -> {...}              can this voting center move there? (an AI point proposal)
   plan_point(ws, vc_fid, point) -> Plan                a ready plan to move a voting center: run(ws, plan)
+  plan_place(ws, name, point) -> Plan                  1.5.0: put one of the POP's voting centers not on the map yet
+                                                       at `point`: run(ws, plan); its Undo takes it off again
+  plan_add_place(ws, name, kind, point) -> Plan        1.5.0: add a sitio / purok there: run(ws, plan)
+  form_begin(ws, role, f) -> step                      1.5.0, EO mode: before the form of a precinct or a sitio opens
+                                                       (pending edits saved, the barangay copied); form_changed(ws,
+                                                       step), then run(ws, Plan("form", step=step)): what it changed
+                                                       is one Undo step, saved at once
 
 Commands (English or Filipino; numbers as 214A, 0214A, 214, "precinct 5"):
   merge 214A 215A | merge 214A into 215A | merge ... keep 215A | pagsamahin ...
@@ -64,7 +71,7 @@ from . import precincts as P
 from . import snapshots as S
 from . import validate as V
 from . import voting_centers as VCS
-from .compat import log_warning
+from .compat import log_warning, roll_back
 
 _txt = F._txt
 
@@ -751,10 +758,29 @@ def _plan_undo(ws):
     gone, back = lk["unlocks"], lk["relocks"]
     lock_note = " ".join(([f"{_and(gone)} will no longer be final (the lock log keeps it)."] if gone else []) +
                          ([f"{_and(back)} will be final (locked) again."] if back else []))
+    redo_ok = last["redoable"] and not lk["locks"]   # Redo makes and removes no locks (1.5.0-beta2)
     return Plan("undo", f"Undo '{last['label']}' ({last['brgy']}, {last['created']}): its precincts go back to how "
-                f"they were before it.{warn}" + (f" {lock_note}" if lock_note else ""), command="undo",
+                f"they were before it.{warn}" + (f" {lock_note}" if lock_note else "") +
+                (" Redo can put it back." if redo_ok else ""), command="undo",
                 edited_since=last["edited_since"], label=last["label"], brgy=last["brgy"], created=last["created"],
-                lock_note=lock_note)
+                lock_note=lock_note, redo_ok=redo_ok, town=last["town"])
+
+
+def _plan_redo(ws):
+    """Redo (1.5.0-beta2): put back the step Undo took back last. Refused when it would change a final precinct, as
+    any change is."""
+    nxt = S.peek_redo(ws)
+    if nxt is None:
+        return Plan("redo", error="Nothing to redo")
+    if not nxt["ok"]:
+        return Plan("redo", error=f"'{nxt['label']}' cannot be redone yet: {nxt['why']}.")
+    hit = sorted(set(S.redo_changes(ws, nxt["id"])) & set(locks.numbers(ws)))
+    if hit:   # a precinct locked as final since that Undo: Redo would change it
+        plan = Plan("redo", error=locks.message(hit, "change"))
+        plan.locked = hit
+        return plan
+    return Plan("redo", f"Redo '{nxt['label']}' ({nxt['brgy']}): its precincts go back to how they were before it was "
+                "undone.", command="redo", label=nxt["label"], brgy=nxt["brgy"], created=nxt["created"], id=nxt["id"])
 
 
 def _and(items):
@@ -838,13 +864,13 @@ def _plan_unlock(ws, numbers, reason):
                 reason=reason, key=keys.pop(), brgy=name)
 
 
-TOUCHES = ("merge", "delete", "renumber", "describe", "checked", "give", "make_blocks", "move_blocks", "vc")
+TOUCHES = ("merge", "delete", "renumber", "describe", "checked", "give", "make_blocks", "move_blocks", "vc", "adjust")
 
 
 def _touched(plan):
     """The precincts a plan changes (give: the receiver; its donors are known once the area is drawn)."""
     a = plan.args
-    if plan.action in ("merge", "delete", "checked", "vc"):
+    if plan.action in ("merge", "delete", "checked", "vc", "adjust"):
         return list(a.get("numbers") or [])
     if plan.action == "renumber":
         return [a["src"], a["dst"]]
@@ -892,14 +918,19 @@ def plan_for(ws, action, **args):
       plan_for(ws, "lock", precincts=[prc, ...], note="")
       plan_for(ws, "unlock", precinct=prc, reason="...")   the reason is required (locks.may_unlock)
       plan_for(ws, "undo")
+      plan_for(ws, "redo")                                  Redo (1.5.0-beta2): what Undo took back last
       plan_for(ws, "vc", precinct=prc, vc="LINAO NATIONAL HIGH SCHOOL, ...")   any voting center of the EO's area
       plan_for(ws, "make_blocks", brgy="Linao East")        street blocks (phase 2): _plan_blocks
       plan_for(ws, "stop_blocks", brgy="Linao East")
       plan_for(ws, "move_blocks", block_ids=[12, 13], to=prc)
+      plan_for(ws, "adjust", plan=outline.plan_move(point, xy))   Adjust boundary (1.5.0): the engine's plan
+                                                           (adjust.py); args["big"]: ask Keep or Undo (decision 2)
     A plan that would change a final (locked) precinct has plan.error (how to unlock it) and plan.locked.
     """
     if action in BLOCK_ACTIONS:                            # street blocks (phase 2)
         return _guard(ws, _plan_blocks(ws, action, **args))   # a final precinct stops them too (#2)
+    if action == "adjust":                                 # Adjust boundary (1.5.0)
+        return _guard(ws, _plan_adjust(ws, args["plan"]))
     clicked = {}
     if action == "give":
         to = args["to"]
@@ -938,6 +969,8 @@ def plan_for(ws, action, **args):
         plan = _plan_unlock(ws, [_no(args["precinct"])], _txt(args.get("reason")))
     elif action == "undo":
         return _plan_undo(ws)
+    elif action == "redo":
+        return _plan_redo(ws)
     elif action == "vc":
         plan = _vc_plan(ws, args["precinct"], args["vc"])
         clicked = {"pick": args["precinct"]} if isinstance(args["precinct"], QgsFeature) else {}
@@ -1012,13 +1045,15 @@ def _undo(ws, force=False):
     """Undo the last command, unless that would change a final (locked) precinct (raises locks.Locked). The locks
     that command made go (logged); those it removed come back."""
     top = S.peek(ws)
-    held = {}
+    held, no_redo = {}, ""
     if top is not None:
-        hit = locks.undo_conflicts(ws, top["id"])
-        if hit:
-            raise locks.Locked(hit, "undo")
+        pv = locks.undo_preview(ws, top["id"])
+        if pv["conflicts"]:
+            raise locks.Locked(pv["conflicts"], "undo")
         held = locks.followed(ws, top["id"])   # read before the Undo, which clears the saved copy
-    label = S.undo(ws, force=force)
+        if pv["locks"]:
+            no_redo = S.WHY_LOCKS              # Redo makes and removes no locks (1.5.0-beta2)
+    label = S.undo(ws, force=force, no_redo=no_redo)
     if top is not None:
         locks.undone(ws, top["id"], label, signatures=held)
     return label
@@ -1040,10 +1075,20 @@ def run(ws, plan, comment_id=None, area=None, source="", new_comment=False):
         raise ValueError(plan.error if plan is not None else "Not a quick command")
     if plan.action == "undo":
         label = _undo(ws, force=True)
-        msg = f"Undone: {label}."
+        nxt = S.peek_redo(ws)
+        msg = f"Undone: {label}." + (" Redo puts it back." if nxt and nxt["ok"] else "")
         if comment_id is not None:
             C.resolve(ws, comment_id, msg, "done")
         return {"message": msg, "new_issues": [], "undo_id": None, "seconds": round(time.time() - t0, 2)}
+    if plan.action == "redo":   # the step is done again: the message's Undo takes it back again
+        label = S.redo(ws)
+        msg = f"Redone: {label}."
+        if comment_id is not None:
+            C.resolve(ws, comment_id, msg, "done")
+        return {"message": msg, "new_issues": [], "undo_id": plan.args.get("id"),
+                "seconds": round(time.time() - t0, 2)}
+    if plan.action in POINT_STEPS:     # one point moved, placed or added, or a form's change: no precinct command
+        return POINT_STEPS[plan.action](ws, plan, comment_id, source)
     a = plan.args
     if plan.action == "unlock":
         # a decision with a reason, kept in the lock log - not an Undo step: Lock as final makes it final again. (Were
@@ -1083,6 +1128,8 @@ def run(ws, plan, comment_id=None, area=None, source="", new_comment=False):
     try:
         if plan.action in BLOCK_ACTIONS:                   # street blocks (phase 2): make, stop using, move
             done = _run_blocks(ws, plan, sid)
+        elif plan.action == "adjust":                      # Adjust boundary (1.5.0)
+            done = _run_adjust(ws, plan)
         elif plan.action == "delete" and a.get("alone"):   # nothing to join (review4 Low 3)
             F.delete_alone(ws, a["numbers"][0])
             advice = alone_advice(a["numbers"][0], a["brgy"], a["into"], done=True, final=a.get("into_final"),
@@ -1149,7 +1196,7 @@ def run(ws, plan, comment_id=None, area=None, source="", new_comment=False):
                 f"not change {'it' if one else 'them'}.")
     except Exception:
         if lyr.isModified():
-            lyr.rollBack(not was_editing)
+            roll_back(lyr, not was_editing)
         try:
             locks.undone(ws, sid, log_it=False)               # locks made or removed part-way: as they were
             if S.signature(ws, a["key"]) != sig0:
@@ -1375,7 +1422,7 @@ def renumber_all(ws, plan=None, source="button"):
         pop_table.store(ws.gpkg, new_rows)
     except Exception:
         if lyr.isModified():
-            lyr.rollBack(not was_editing)
+            roll_back(lyr, not was_editing)
         try:
             if S.signature(ws, S.TOWN) != sig0:
                 S.undo(ws, force=True, keep=False)   # saved part-way: put the town (and its POP) back as it was
@@ -1495,9 +1542,9 @@ def import_pop(ws, path, mapping, set_order=True, source="button", plan=None, re
             S.add_part(ws, sid, "lock_signatures", {no: dict(h, after=after.get(no, "")) for no, h in held.items()})
     except Exception:
         if lyr.isModified():
-            lyr.rollBack(not was_editing)
+            roll_back(lyr, not was_editing)
         if ws.barangays.isModified():
-            ws.barangays.rollBack(False)         # the order not yet saved (the layer stays as it was: editing or not)
+            roll_back(ws.barangays, False)       # the order not yet saved (the layer stays as it was: editing or not)
         try:
             locks.put_back_signatures(ws, held)
             if S.signature(ws, S.TOWN) != sig0 or S._order(ws) != order0 or \
@@ -1715,7 +1762,7 @@ def _move_vc(ws, a):
         _save(vl, stop=not was)
     except Exception:
         if vl.isEditable() and (vl.isModified() or not was):
-            vl.rollBack(not was)
+            roll_back(vl, not was)
         raise
     return f"Voting center {a['short']} moved {a['moved_m']:,.0f} m {a['direction']}."
 
@@ -1727,23 +1774,50 @@ def _move_point(ws, plan, comment_id=None, source="approved"):
     if plan is None or not plan.ok:
         raise ValueError(plan.error if plan is not None else "Nothing to move")
     a = plan.args
-    for other in list(ws.layers.values()):                 # as run(): an unsaved edit is never newer than this move
+    b = _begin(ws, a["key"], a["brgy"], vc_fids=[a["vc_fid"]], comment_id=comment_id)
+    return _step(ws, b, plan.label, lambda: _move_vc(ws, a), source, t0=t0)
+
+
+# ------------------------------------------------------------------------------------------ one point, or a form
+# (1.5.0-beta2, "every icon saves at once": docs/panel-redesign/build-plan.md). Moving a voting center, placing one
+# of the POP's, adding a sitio / purok, and what the EO types in a form: each is one Undo step, saved at once.
+def _begin(ws, key, brgy, vc_fids=(), place_fids=(), comment_id=None):
+    """Before such a step: the EO's pending edits in every workspace layer are saved (an unsaved edit is never newer
+    than the step), then the barangay as it is: its copy for Undo, its findings, its signature."""
+    for other in list(ws.layers.values()):
         try:
             pending = other.isModified()
         except RuntimeError:                               # a layer removed from the project
             continue
         if pending:
             _save(other)
-    before = _issues(ws, a["brgy"])
-    vcs = [a["vc_fid"]]
-    sig0 = S.signature(ws, a["key"], vcs)
     comment = {"id": comment_id, "before": C.state(ws, comment_id)} if comment_id is not None else None
-    sid = S.take(ws, a["key"], plan.label, source, comment, vc_fids=vcs)
+    vcs, places = list(vc_fids), list(place_fids)
+    return {"key": key, "brgy": brgy, "vcs": vcs, "places": places, "comment_id": comment_id,
+            "issues": _issues(ws, brgy), "sig": S.signature(ws, key, vcs, places),
+            "copy": S.copy_before(ws, key, comment, vcs, None, places)}
+
+
+def _step(ws, b, label, do, source="", role=None, t0=None):
+    """One step begun with _begin(): do() makes and saves the change and returns its sentence; the checks run; the
+    comment (if any) is closed with what was done. `role`: do() adds a point to that layer (a placed voting center,
+    an added sitio): Undo takes it off again. A step that fails is put back as it was. Returns what run() returns."""
+    t0 = time.time() if t0 is None else t0
+    lyr = ws.layers.get(role) if role else None
+    ids = set(lyr.allFeatureIds()) if lyr is not None else set()
+
+    def added():
+        return [{"fid": i, "absent": True} for i in sorted(set(lyr.allFeatureIds()) - ids)] if lyr is not None else []
+    sid = S.take(ws, b["key"], label, source, before=b["copy"])
     try:
-        done = _move_vc(ws, a)
+        done = do()
+        if added():
+            S.add_part(ws, sid, role, added())
     except Exception:
         try:
-            if S.signature(ws, a["key"], vcs) != sig0:
+            if added():
+                S.add_part(ws, sid, role, added())
+            if added() or S.signature(ws, b["key"], b["vcs"], b["places"]) != b["sig"]:
                 S.undo(ws, force=True, keep=False)         # saved part-way: put it back as it was
             else:
                 S.drop(ws, sid)                            # nothing changed: nothing to undo
@@ -1751,15 +1825,159 @@ def _move_point(ws, plan, comment_id=None, source="approved"):
             pass   # nosec B110
         raise
     S.finish(ws, sid)
-    new = sorted(_issues(ws, a["brgy"]) - before)
+    new = sorted(_issues(ws, b["brgy"]) - b["issues"])
     errors = [n for n in new if n[0].lower().startswith("err")]
     check = ("Check: nothing new." if not new else
              f"Check: {len(new)} new finding(s), {len(errors)} error(s): " + "; ".join(n[3] for n in new[:3]) +
              ("..." if len(new) > 3 else ""))
     msg = f"{done} {check} (Undo reverses it.)"
-    if comment_id is not None:
-        C.resolve(ws, comment_id, msg, "done")
+    if b["comment_id"] is not None:
+        C.resolve(ws, b["comment_id"], msg, "done")
     return {"message": msg, "new_issues": new, "undo_id": sid, "seconds": round(time.time() - t0, 2)}
+
+
+def plan_place(ws, name, point):
+    """A ready plan to put the POP's voting center `name`, which has no point yet, at `point` (a QgsPointXY in the
+    layer's CRS): run(ws, plan) does it as one Undo step (Undo takes it off the map). plan.error says why not."""
+    try:
+        pop_name, b = VCS.check_place(ws, name, point)
+    except ValueError as exc:
+        return Plan("place_vc", error=str(exc))
+    return Plan("place_vc", f"Place the voting center {pop_name} in {_txt(b['BRGY'])}.",
+                command=f"place voting center {pop_name.split(',')[0].strip()}", name=pop_name,
+                point_wkt=QgsGeometry.fromPointXY(point).asWkt(9), key=P.brgy_key(b), brgy=_txt(b["BRGY"]))
+
+
+def _place_point(ws, plan, comment_id=None, source=""):
+    a = plan.args
+    b = _begin(ws, a["key"], a["brgy"], comment_id=comment_id)
+
+    def do():
+        VCS.place(ws, a["name"], QgsGeometry.fromWkt(a["point_wkt"]).asPoint())
+        P.recompute_totals(ws, save=True)                  # its own counts: the precincts that vote there
+        return f"{a['name']} placed. Move a voting center moves it again."
+    return _step(ws, b, plan.label, do, source, role="voting_centers")
+
+
+def plan_add_place(ws, name, kind, point):
+    """A ready plan to add a sitio / purok (or zone, subdivision, landmark: schema.PLACE_TYPES) named `name` at `point`
+    (a QgsPointXY in the layer's CRS): run(ws, plan) does it as one Undo step. plan.error says why not."""
+    from . import schema
+    name, kind = _txt(name), _txt(kind)
+    g = QgsGeometry.fromPointXY(point)
+    b = _barangay(ws, at=g)
+    if not name:
+        return Plan("add_place", error="Type the name of the sitio or purok")
+    if kind not in schema.PLACE_TYPES:
+        return Plan("add_place", error=f"{kind or 'Nothing'} is not a type of place: choose one of the list")
+    if b is None:
+        return Plan("add_place", error="That place is outside the town's barangays: click inside the area")
+    return Plan("add_place", f"Add {name} ({kind}) in {_txt(b['BRGY'])}.", command=f"add {kind.split(' /')[0].lower()} "
+                f"{name}", name=name, kind=kind, point_wkt=g.asWkt(9), key=P.brgy_key(b), brgy=_txt(b["BRGY"]),
+                b_fid=b.id())
+
+
+def _add_place(ws, a):
+    """Add one sitio / purok and save it (the layer is left as it was: editing or not)."""
+    lyr = ws.layers["places"]
+    was = lyr.isEditable()
+    if not was and not lyr.startEditing():
+        raise RuntimeError("The sitios / puroks layer cannot be edited (read-only file?)")
+    b = ws.barangays.getFeature(a["b_fid"])
+    f = QgsFeature(lyr.fields())
+    for k in ("BRGY", "BRGY_CODE"):
+        if lyr.fields().indexOf(k) >= 0 and b.isValid() and b.fields().indexOf(k) >= 0:
+            f[k] = b[k]
+    f["NAME"], f["TYPE"] = a["name"], a["kind"]
+    f.setGeometry(QgsGeometry.fromWkt(a["point_wkt"]))
+    try:
+        lyr.beginEditCommand(f"COMELEC Cagayan QGIS: add {a['name']}")
+        ok = lyr.addFeature(f)
+        lyr.endEditCommand()
+        if not ok:
+            raise RuntimeError(f"{a['name']} could not be added")
+        _save(lyr, stop=not was)
+    except Exception:
+        if lyr.isEditable() and (lyr.isModified() or not was):
+            roll_back(lyr, not was)
+        raise
+    return f"{a['name']} ({a['kind']}) added in {a['brgy']}."
+
+
+def _add_place_point(ws, plan, comment_id=None, source=""):
+    a = plan.args
+    b = _begin(ws, a["key"], a["brgy"], comment_id=comment_id)
+    return _step(ws, b, plan.label, lambda: _add_place(ws, a), source, role="places")
+
+
+def _lasting(lyr, f):
+    """`f` once its layer is saved: a point drawn with QGIS's own tool and not saved yet gets its lasting id then."""
+    if f.id() >= 0:
+        return f
+    had, row = set(lyr.allFeatureIds()), S._row(f)
+    _save(lyr)
+    new = [lyr.getFeature(i) for i in set(lyr.allFeatureIds()) - had]
+    found = next((g for g in new if S._row(g) == row), None) or (new[0] if len(new) == 1 else None)
+    if found is None:
+        raise ValueError("That point was only just saved. Open its form again.")
+    return found
+
+
+def form_begin(ws, role, f):
+    """EO mode, before the form of `f` opens (role "precincts": a precinct; "places": a sitio or purok): the pending
+    edits are saved and the barangay is copied. Nothing is written for Undo yet: a form closed without a change leaves
+    what can be redone as it was. Returns the step for form_changed() and run(ws, Plan("form", step=...)); its "fid" is
+    the feature to open the form on (a point not saved yet has a new id now)."""
+    f = _lasting(ws.layers[role], f)
+    key = P.brgy_key(f)
+    if role == "places" and f.hasGeometry():               # an older sitio may have no barangay in its fields
+        b = _barangay(ws, at=f.geometry())
+        key = P.brgy_key(b) if b is not None and not key else key
+    b = _barangay(ws, key=key)
+    name = _txt(f["PRC_NO"]).upper() if role == "precincts" else _txt(f["NAME"])
+    step = _begin(ws, key, _txt(b["BRGY"]) if b is not None else key, place_fids=[f.id()] if role == "places" else ())
+    step.update(role=role, fid=f.id(), name=name, kind=_txt(f["TYPE"]) if role == "places" else "precinct",
+                was={n: S._plain(f[n]) for n in f.fields().names()})
+    return step
+
+
+def form_changed(ws, step):
+    """Did the form change anything? (its edit waits in the layer: form_begin saved the others)"""
+    return bool(ws.layers[step["role"]].isModified())
+
+
+def _form_done(ws, plan, comment_id=None, source=""):
+    """The form closed with a change: saved as one Undo step (Plan("form", step=form_begin()'s)). A final (locked)
+    precinct is put back as it was: raises locks.Locked, with how to unlock."""
+    step = plan.args["step"]
+    lyr, role = ws.layers[step["role"]], step["role"]
+    f = lyr.getFeature(step["fid"])
+    now = {n: S._plain(f[n]) for n in f.fields().names()} if f.isValid() else {}
+    changed = sorted(k for k in now if now.get(k) != step["was"].get(k) and k.lower() != "fid")
+    if role == "precincts":
+        try:
+            locks.check(ws, [step["name"]])
+        except locks.Locked:
+            roll_back(lyr, False)
+            raise
+    if role == "precincts" and changed == ["COVERAGE"]:
+        label, done = f"edit the territory of {step['name']}", f"The territory of {step['name']} is saved."
+    else:
+        what = f"{step['kind'].lower()} {step['name']}".strip() if role == "places" else step["name"]
+        what = what or "this point"
+        label, done = f"edit {what}'s form", f"The changes to {what} are saved."
+
+    def do():
+        try:
+            _save(lyr)                                     # the precincts layer stays editable: the tool in use goes on
+        except Exception:
+            roll_back(lyr, False)
+            raise
+        return done
+    return _step(ws, step, label, do, source)
+
+
+POINT_STEPS = {"move_vc": _move_point, "place_vc": _place_point, "add_place": _add_place_point, "form": _form_done}
 
 
 # ------------------------------------------------------------------------------------------ street blocks (phase 2)
@@ -1869,3 +2087,132 @@ def _run_blocks(ws, plan, sid):
             f"{', '.join(r['from'])}; their territory descriptions were rewritten." +
             (" Note: a precinct is now in more than one piece." if r["parts"] > 1 or
              any(v > 1 for v in r["donor_parts"].values()) else ""))
+
+
+# ------------------------------------------------------------------------------------------ Adjust boundary (1.5.0)
+# The engine (adjust.py) works out a drag of an anchor or bend point, or a bend point's removal, and changes nothing;
+# this is the change itself: one step of run(), saved for Undo, named "COMELEC Cagayan QGIS: adjust boundary of
+# 0117A" (so EO mode trusts it), the territory descriptions of the precincts touched rewritten, the checks run. In a
+# barangay of street blocks the land moves in whole blocks (docs/adjust-boundary-plan.md, "Street-block barangays").
+def _plan_adjust(ws, ap):
+    """A ready plan from the engine's plan `ap` (adjust.Plan). What it will look like is filled as for Give land
+    (preview, land, moved, table, warnings): the question asked before a big change (args["big"]) shows it."""
+    from . import adjust as A
+    from . import blocks as B
+    if not ap.ok:
+        return Plan("adjust", error=ap.reason)
+    if ap.forget or not ap.shapes:
+        return Plan("adjust", error="Nothing changes on the map: the bend point is only taken away.")
+    lyr = ws.precincts
+    me = lyr.getFeature(ap.picked) if ap.picked is not None else QgsFeature()
+    if not me.isValid():
+        return Plan("adjust", error=A.STALE)
+    key, name, no = P.brgy_key(me), _txt(me["BRGY"]), _no(me)
+    plan = Plan("adjust", ap.summary, command=ap.label, key=key, brgy=name, numbers=list(ap.touched), adjust=ap,
+                pick=me, big=ap.big)
+    plan.headline = f"Adjust boundary of {no} ({name})"
+    feats = {fid: lyr.getFeature(fid) for fid in ap.shapes}
+    plan.table = [[ap.numbers[fid], _voters(f), _voters(f)] for fid, f in feats.items() if f.isValid()]
+    if B.uses_blocks(ws, key):
+        return _plan_adjust_blocks(ws, plan, ap)
+    plan.preview = {ap.numbers[fid]: QgsGeometry(g) for fid, g in ap.shapes.items()}
+    plan.land = {ap.numbers[fid]: (_ha(ws, ap.before[fid]), _ha(ws, g)) for fid, g in ap.shapes.items()}
+    plan.moved = QgsGeometry.unaryUnion([ap.shapes[fid].symDifference(ap.before[fid]) for fid in ap.shapes])
+    plan.warnings = [f"The {what} {nm} moves from {a} to {b}." for what, nm, a, b in ap.points]
+    plan.numbers = [ap.summary, "Numbers and voters stay as they are: only the land moves."]
+    return plan
+
+
+def _plan_adjust_blocks(ws, plan, ap):
+    """Street blocks: each block of the precincts touched goes to the precinct whose new shape holds its middle
+    (args["blocks"]: {block fid: number}); run() then rebuilds those precincts from their blocks."""
+    from collections import Counter
+
+    from . import adjust as A
+    from . import blocks as B
+    a = plan.args
+    touched = set(a["numbers"])
+    new = [(ap.numbers[fid], g) for fid, g in ap.shapes.items()]
+    count, moves, moving = Counter(), {}, []
+    for b in B._feats(ws, a["key"]):
+        now = _no(b["PRC_NO"])
+        count[now] += 1
+        if now not in touched or not b.hasGeometry():
+            continue
+        mid = b.geometry().pointOnSurface()
+        to = next((n for n, g in new if g.contains(mid)), now)
+        if to != now:
+            moves[b.id()] = to
+            moving.append((b, now, to))
+    if not moves:
+        return Plan("adjust", error=f"{a['brgy']} uses street blocks: land moves in whole blocks, and this change "
+                                    "reaches the middle of no block. Drag the point past the middle of each block that "
+                                    "should change precinct.")
+    for _b, frm, to in moving:
+        count[frm] -= 1
+        count[to] += 1
+    empty = sorted(n for n in touched if count[n] <= 0)
+    if empty:
+        return Plan("adjust", error=f"That would leave {empty[0]} with no street blocks: use Merge precincts instead.")
+    a["blocks"] = moves
+    a["block_ids"] = sorted(int(b["BLOCK_ID"]) for b, _f, _t in moving if _txt(b["BLOCK_ID"]))
+    # only the precincts whose blocks move change: the others keep their shape and their territory description,
+    # which the EO may have corrected by hand
+    a["numbers"] = sorted({frm for _b, frm, _t in moving} | {to for _b, _f, to in moving})
+    pieces = [(b.geometry(), frm, to) for b, frm, to in moving]
+    plan.moved = QgsGeometry.unaryUnion([g for g, _f, _t in pieces])
+    groups = Counter((frm, to) for _g, frm, to in pieces)
+    n = len(moving)
+    me = ap.numbers[ap.picked]
+    size = A._ha(F._m2(ws, plan.moved))
+    if n == 1:
+        (frm, to), = groups
+        plan.summary = f"Adjusted {me}: 1 street block ({size}) changes precinct, from {frm} to {to}."
+    else:
+        plan.summary = (f"Adjusted {me}: {n} street blocks ({size}) change precinct: " +
+                        "; ".join(f"{k} from {frm} to {to}" for (frm, to), k in sorted(groups.items())) + ".")
+    plan.summary += " The boundary follows the edges of the blocks."
+    points = A.points_in(ws, pieces, ws.precincts.crs())
+    plan.warnings = [f"The {what} {nm} moves from {frm} to {to}." for what, nm, frm, to in points]
+    # the land before and after, and whether it is big (decision 2), from the blocks that move, not the engine's line
+    gain, loss = Counter(), Counter()
+    for g, frm, to in pieces:
+        m2 = F._m2(ws, g)
+        loss[frm] += m2
+        gain[to] += m2
+    feats = {_no(f): f for f in ws.precincts.getFeatures() if P.brgy_key(f) == a["key"]}
+    plan.land, big = {}, bool(points)
+    for n in a["numbers"]:
+        m2 = F._m2(ws, feats[n].geometry())
+        plan.land[n] = (round(m2 / 10000.0, 4), round((m2 + gain[n] - loss[n]) / 10000.0, 4))
+        big = big or max(gain[n], loss[n]) > A.BIG_SHARE * max(m2, 1.0)
+    a["big"] = big
+    plan.table = [row for row in plan.table if row[0] in a["numbers"]]
+    plan.numbers = [plan.summary, "Numbers and voters stay as they are: only the land moves."]
+    return plan
+
+
+def _run_adjust(ws, plan):
+    """The Adjust boundary part of run(): returns what was done, in the EO's words. Refused (ValueError, nothing
+    written) when a precinct it changes is no longer as the plan found it."""
+    from . import adjust as A
+    from . import blocks as B
+    a = plan.args
+    ap = a["adjust"]
+    lyr = ws.precincts
+    for fid, g in ap.before.items():
+        f = lyr.getFeature(fid)
+        if not f.isValid() or not f.hasGeometry() or f.geometry().asWkb() != g.asWkb():
+            raise ValueError(A.STALE)
+    if a.get("blocks"):
+        B._write(ws, f"{len(a['blocks'])} street block(s): {ap.label}", prc=a["blocks"])
+        F._layer(ws)
+        B.rebuild(ws, a["key"], only=set(a["numbers"]))
+    else:
+        F._layer(ws)
+        lyr.beginEditCommand(f"COMELEC Cagayan QGIS: {ap.label}")
+        for fid, g in ap.shapes.items():
+            lyr.changeGeometry(fid, g)
+        lyr.endEditCommand()
+    F.describe(ws, a["brgy"], only=a["numbers"])
+    return f"{plan.summary} Territory descriptions rewritten."

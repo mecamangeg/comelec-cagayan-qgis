@@ -22,8 +22,8 @@ click and a prompt do exactly the same thing:
                                        (or the whole of it when that precinct has no POP voters: a renumbered one)
   land_to_one(ws, gone_no, to_no)      1.4.0, a precinct the POP dropped gives all its land to one neighbour
 
-Edits go through the layer's edit buffer (one Undo step each; Save edits writes them), except merge_precincts,
-which also rewrites the stored POP and therefore saves at once.
+Edits go through the layer's edit buffer (one Undo step each; Save on the yellow line writes them), except
+merge_precincts, which also rewrites the stored POP and therefore saves at once.
 Each one refuses (locks.Locked) to change a precinct locked as final (locks.py); describe of a whole barangay skips
 them.
 """

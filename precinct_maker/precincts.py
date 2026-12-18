@@ -8,12 +8,12 @@ in barangay order, and spin-offs keep the number of their mother precinct.
 import bisect
 import re
 
-from qgis.core import (QgsCoordinateTransform, QgsDistanceArea, QgsFeatureRequest, QgsGeometry, QgsProject,
-                       QgsVectorLayerUtils, QgsWkbTypes)
+from qgis.core import (QgsCoordinateTransform, QgsDistanceArea, QgsFeature, QgsFeatureRequest, QgsGeometry,
+                       QgsProject, QgsVectorLayerUtils, QgsWkbTypes)
 from qgis.PyQt.QtCore import QTimer
 
 from . import pop_table
-from .compat import bar_text, log_text
+from .compat import bar_text, drop_redo, log_text, log_warning
 
 MOTHER = re.compile(r"^(\d{4})A$")
 SPIN = re.compile(r"^(\d{4})([B-Z])$")
@@ -102,11 +102,15 @@ def _empty(value):
 
 
 def fill_from_pop(layer, fid, feat, values):
-    """Write POP values (voters, spin-offs, cluster, voting center) into the fields that are still empty."""
+    """Write POP values (voters, spin-offs, cluster, voting center) into the fields that are still empty. True when
+    a field was written."""
+    wrote = False
     for name, value in values.items():
         idx = layer.fields().indexOf(name)
         if idx >= 0 and _empty(feat[name]):
             layer.changeAttributeValue(fid, idx, value)
+            wrote = True
+    return wrote
 
 
 def attach_number_guard(layer):
@@ -119,14 +123,19 @@ def attach_number_guard(layer):
     freed by a merge), else the next number in the city/municipality. Free means no precinct of
     the town has it, unsaved ones included; with a POP, also not a POP number of another barangay.
     The form default is computed from saved data, so several splits before saving could repeat a
-    number; this hook also fixes such repeats as they happen.
+    number; this hook also fixes such repeats as they happen. An edit step in which it numbered a new
+    precinct is then recorded again, in an order QGIS's Redo can put back (_reorder).
     """
     if layer.id() in _GUARDS:
         return
     idx = layer.fields().indexOf("PRC_NO")
     saving = []
-    cmd = {"on": False}       # the edit command under way (QGIS's split): its new pieces and changed shapes
+    cmd = {"on": False, "nested": False}   # the edit command under way (QGIS's split): its new pieces, changed shapes
     rebuilding = []           # set while a split is made again without its slivers (_rejoin)
+    hold = []                 # set while _rejoin runs: it makes its own step one QGIS can redo at its end (settle)
+    quiet = []                # set while this guard records a step again (_reorder): every hook keeps still
+    buf = layer.editBuffer()
+    seen = [min([0, *buf.addedFeatures()]) if buf is not None else 0]   # the lowest new-precinct id seen (on_added)
     da = QgsDistanceArea()
     da.setSourceCrs(layer.crs(), QgsProject.instance().transformContext())
     da.setEllipsoid("WGS84")
@@ -137,7 +146,10 @@ def attach_number_guard(layer):
         return m2 < SLIVER_M2 or (per > 0 and 2.0 * m2 / per < SLIVER_THIN_M)
 
     def started(text):
-        cmd.update(on=not str(text).startswith(OWN_COMMAND), text=str(text), pieces=[], slivers=[], changed={})
+        if quiet:
+            return
+        cmd.update(on=not str(text).startswith(OWN_COMMAND), text=str(text), pieces=[], slivers=[], changed={},
+                   nested=False, fields=_field_ops(layer))
         buf = layer.editBuffer() if cmd["on"] else None
         # the unsaved shapes as they are before this command (the saved ones are read from the file when needed):
         # own_slivers tells the precinct the split cut by them
@@ -160,7 +172,7 @@ def attach_number_guard(layer):
             return False
 
     def changed(fid, geom):
-        if cmd["on"] and not rebuilding:
+        if cmd["on"] and not rebuilding and not quiet:
             cmd["changed"][fid] = QgsGeometry(geom)
 
     def own_slivers():
@@ -187,18 +199,48 @@ def attach_number_guard(layer):
             cmd["slivers"].append({"from": no, "attrs": big["attrs"], "geom": QgsGeometry(g), "m2": da.measureArea(g)})
 
     def ended():
+        if quiet:
+            return
         if cmd["on"] and not rebuilding and cmd["changed"] and cmd["pieces"]:
             own_slivers()
+        state = None
         if cmd["on"] and not rebuilding and cmd["slivers"]:
             state = {k: cmd[k] for k in ("text", "pieces", "slivers", "changed")}
-            state["index"] = layer.undoStack().index()
-            QTimer.singleShot(0, lambda: _rejoin(layer, state, rebuilding))
         cmd["on"] = False
+        if hold:
+            return              # _rejoin's own step: _rejoin settles it once it has read its new pieces
+        if settle() and state is not None:
+            state.update(index=layer.undoStack().index(), hold=hold, settle=settle)
+            QTimer.singleShot(0, lambda: _rejoin(layer, state, rebuilding))
+
+    def settle():
+        """After an edit step in which this guard numbered new precincts: record it again, so that QGIS can redo it
+        (_reorder). False when that went wrong and the step was taken back."""
+        if not cmd.get("nested") or quiet:
+            return True
+        cmd["nested"] = False
+        return _reorder(layer, cmd.get("text", ""), cmd.get("fields"), quiet) != "lost"
+
+    def put(fid, number):
+        """A new precinct's number. This runs while QGIS adds the precinct, so QGIS keeps the change in the edit step
+        before the precinct itself: settle puts the step in an order QGIS can redo."""
+        layer.changeAttributeValue(fid, idx, number)
+        cmd["nested"] = True
 
     def on_added(fid):
         # Only NEW, unsaved precincts (negative ids). Saving announces each saved precinct again under its
         # permanent id, and undoing a deletion re-adds one: those keep their numbers.
         if fid >= 0 or saving:
+            return
+        known = fid >= seen[0]
+        seen[0] = min(seen[0], fid)
+        if quiet or known or layer.undoStack().canRedo():
+            # This guard recording a step again (_reorder: the precinct comes with its number), or a new precinct
+            # coming back: QGIS's Redo (Ctrl+Shift+Z, the panel's Redo) or the Undo of its deletion. QGIS counts new
+            # ids down and never gives one twice, so an id that is not below every id seen is a precinct seen before:
+            # it comes back with the number this guard gave it. Changing it during a Redo would edit the layer in the
+            # middle of the Redo, which closed QGIS (found 18 Dec 2026). An edit step clears what Redo could put back,
+            # so canRedo() is false while QGIS's tools add precincts.
             return
         feat = layer.getFeature(fid)
         no = _txt(feat["PRC_NO"]).upper()
@@ -230,11 +272,12 @@ def attach_number_guard(layer):
         if nums:
             n = mother_number(no)
             if n is not None and n in nums and n not in others:
-                fill_from_pop(layer, fid, feat, pop.values(no))
+                if fill_from_pop(layer, fid, feat, pop.values(no)):
+                    cmd["nested"] = True
                 return
             free = pop.free(key, others)
             if free:
-                layer.changeAttributeValue(fid, idx, free)
+                put(fid, free)
                 fill_from_pop(layer, fid, layer.getFeature(fid), pop.values(free))
                 return
         n = mother_number(no)
@@ -243,19 +286,19 @@ def attach_number_guard(layer):
             return  # already a free number inside its barangay's range (typed in the form): keep it
         g = gap(own, used, key, pop)
         if g is not None:
-            layer.changeAttributeValue(fid, idx, f"{g:04d}A")
+            put(fid, f"{g:04d}A")
             return
         if pop:
             # Beyond the POP: never take a number the POP gives to another barangay.
             if n is None or n in others or pop.owner(n) not in (None, key):
-                layer.changeAttributeValue(fid, idx, f"{max(others | {pop.top()}) + 1:04d}A")
+                put(fid, f"{max(others | {pop.top()}) + 1:04d}A")
         elif not no or n in others:
-            layer.changeAttributeValue(fid, idx, f"{(max(others) + 1) if others else 1:04d}A")
+            put(fid, f"{(max(others) + 1) if others else 1:04d}A")
 
     layer.featureAdded.connect(on_added)
     layer.editCommandStarted.connect(started)
     layer.editCommandEnded.connect(ended)
-    layer.editCommandDestroyed.connect(lambda: cmd.update(on=False))
+    layer.editCommandDestroyed.connect(lambda: cmd.update(on=False, nested=False))
     layer.geometryChanged.connect(changed)
     layer.beforeCommitChanges.connect(lambda *_: saving.append(True))
     layer.afterCommitChanges.connect(saving.clear)
@@ -270,11 +313,15 @@ def _rejoin(layer, state, rebuilding):
     nearest),
     and its real new pieces added again, so they take the right numbers (the number guard). One edit command with
     the split's own name: one Undo reverses it all. Nothing is done if anything happened after the split."""
-    if not layer.isEditable() or layer.undoStack().index() != state["index"] or rebuilding:
+    stack = layer.undoStack()
+    if (not layer.isEditable() or stack.index() != state["index"] or rebuilding or stack.index() <= 0
+            or stack.command(stack.index() - 1).text() != state["text"]):
         return
     idx = layer.fields().indexOf("PRC_NO")
     pk = set(layer.primaryKeyAttributes())
+    hold = state.get("hold", [])
     rebuilding.append(True)
+    hold.append(True)          # the guard leaves this step to the end of this function (settle, below)
     begun = False
     try:
         layer.undoStack().undo()                                   # the split as QGIS made it
@@ -325,18 +372,22 @@ def _rejoin(layer, state, rebuilding):
             layer.destroyEditCommand()     # back to before the split: it is drawn again
             what = "The split was taken back: draw it again."
         else:
-            layer.undoStack().redo()       # the split as QGIS made it, sliver included
+            # the split as QGIS made it, sliver included (recorded again by the guard first: QGIS can redo it)
+            layer.undoStack().redo()
             what = "The split stays as QGIS made it: 4 Check will show the sliver."
         _tell(f"A sliver the split line cut off could not be joined back ({exc}). {what}", warn=True)
         return
     finally:
         rebuilding.clear()
+        hold.clear()
     LAST_REJOIN[:] = []
     for sl in state["slivers"]:
         kind, i = sl.get("to", (None, None))
         fid = i if kind == "fid" else (added[i] if kind == "piece" and i < len(added) else None)
         LAST_REJOIN.append({"m2": round(sl["m2"], 1), "to": _txt(layer.getFeature(fid)["PRC_NO"]) if fid is not None
                             else ""})
+    if state.get("settle") is not None:
+        state["settle"]()      # the guard numbered the pieces again in this step: recorded again, QGIS can redo it
     text = "; ".join(f"{r['m2']:g} m² joined back to {r['to'] or 'the precinct beside it'}" for r in LAST_REJOIN)
     _tell(f"The split line also cut off a sliver (it crossed the boundary twice, or hooked back): {text}. A sliver is "
           "not a precinct.")
@@ -351,6 +402,142 @@ def _tell(text, warn=False):
             (bar.pushWarning if warn else bar.pushInfo)("COMELEC Cagayan QGIS", bar_text(text))
     except Exception:  # noqa: BLE001 - the message helps; the work is done
         pass   # nosec B110
+
+
+# --------------------------------------------------------------------------- QGIS's Redo of a numbered precinct
+
+def _reorder(layer, text, fields, quiet):
+    """Record the edit step that just ended again, so that QGIS's Redo can put it back.
+
+    The number guard numbers a new precinct while QGIS adds it (featureAdded), so QGIS keeps the number change in the
+    step before the precinct itself. QGIS's Undo of such a step works, but its Redo changes a precinct that is not
+    there yet, and QGIS closes: QgsVectorLayerUndoCommandChangeAttribute::redo checks for the precinct only with a
+    debug-build assert, while its undo checks it (qgis/QGIS#23243). Found 18 Dec 2026, in QGIS 4.4.0. So the step is
+    undone and made again as one edit step with the same name: the same edits, the new precincts last, each with its
+    number and POP values already in it. The new precincts get new ids.
+
+    Returns "done"; "skipped" when the step is not the layer's newest or changed fields (nothing is changed then);
+    or "lost" when it went wrong part-way: the step is then taken back, nothing is left to redo, and the user is
+    told."""
+    stack = layer.undoStack()
+    try:
+        if (not layer.isEditable() or stack.index() <= 0 or stack.index() != stack.count()
+                or stack.command(stack.index() - 1).text() != text or fields is None or _field_ops(layer) != fields):
+            return "skipped"
+    except RuntimeError:          # the layer is gone
+        return "skipped"
+    quiet.append(True)
+    undone = begun = False
+    try:
+        after = _edits(layer)
+        stack.undo()              # safe: QGIS's Undo checks for the precinct
+        undone = True
+        before = _edits(layer)
+        layer.beginEditCommand(text)
+        begun = True
+        _replay(layer, before, after)
+        layer.endEditCommand()
+        begun = False
+    except Exception as exc:  # noqa: BLE001 - never half a step, never one QGIS cannot redo
+        if begun:
+            layer.destroyEditCommand()      # back to before the step, with nothing to redo
+        elif undone:
+            drop_redo(stack)                # the step as QGIS recorded it must never be redone
+        if not undone:
+            log_warning(f"'{text}' could not be made ready for Redo ({exc}): it stays as QGIS made it.")
+            return "skipped"
+        _tell(f"COMELEC Cagayan QGIS could not keep your last edit ({text}) ready for Redo ({exc}), so it was taken "
+              "back. Please do it again.", warn=True)
+        return "lost"
+    finally:
+        quiet.clear()
+    if not _alike(_edits(layer), after):
+        log_warning(f"'{text}' was recorded again for Redo, but its edits differ from QGIS's own.")
+    return "done"
+
+
+def _field_ops(layer):
+    """The layer's fields and the added and deleted ones among its unsaved edits: an edit step that changes them is
+    not recorded again (_reorder). None when the layer is not being edited. Never raises: it runs in a hook."""
+    try:
+        buf = layer.editBuffer()
+        if buf is None:
+            return None
+        return (layer.fields().names(), [f.name() for f in buf.addedAttributes()], sorted(buf.deletedAttributeIds()))
+    except Exception:  # noqa: BLE001 - then the step is not recorded again: it stays as QGIS made it
+        return None
+
+
+def _edits(layer):
+    """A copy of the layer's unsaved feature edits: what an edit step did is the difference of two of these."""
+    buf = layer.editBuffer()
+    return {"added": {fid: QgsFeature(f) for fid, f in buf.addedFeatures().items()},
+            "geoms": {fid: QgsGeometry(g) for fid, g in buf.changedGeometries().items()},
+            "attrs": {fid: dict(vals) for fid, vals in buf.changedAttributeValues().items()},
+            "deleted": set(buf.deletedFeatureIds())}
+
+
+def _wkb(g):
+    return g.asWkb().data() if g is not None and not g.isNull() else b""
+
+
+def _same(a, b):
+    """Two field values alike (NULL, QgsUnsetAttributeValue and Qt dates included). When unsure: not alike."""
+    if type(a) is not type(b):
+        return False
+    try:
+        return bool(a == b) or repr(a) == repr(b)
+    except Exception:  # noqa: BLE001 - a value that cannot be compared is written again
+        return False
+
+
+def _replay(layer, before, after):
+    """Make the edits `after` has and `before` lacks (_reorder), inside the edit step under way: deletions, changed
+    shapes and fields, then each new feature, added whole as in `after`, in the order QGIS added them."""
+    def ok(done, what):
+        if not done:
+            raise RuntimeError(f"QGIS refused to {what}")
+    kept = set(before["added"]) & set(after["added"])
+    for fid in sorted((after["deleted"] - before["deleted"]) | (set(before["added"]) - kept)):
+        ok(layer.deleteFeature(fid), f"delete feature {fid}")
+    for fid, g in after["geoms"].items():
+        if fid not in before["geoms"] or _wkb(before["geoms"][fid]) != _wkb(g):
+            ok(layer.changeGeometry(fid, QgsGeometry(g), True), f"change the shape of feature {fid}")
+    for fid, vals in after["attrs"].items():
+        was = before["attrs"].get(fid, {})
+        for i, v in vals.items():
+            if i not in was or not _same(was[i], v):
+                ok(layer.changeAttributeValue(fid, i, v, skipDefaultValues=True), f"change field {i} of feature {fid}")
+    for fid in kept:
+        a, b = before["added"][fid], after["added"][fid]
+        if _wkb(a.geometry()) != _wkb(b.geometry()):
+            ok(layer.changeGeometry(fid, QgsGeometry(b.geometry()), True), f"change the shape of feature {fid}")
+        for i, (x, y) in enumerate(zip(a.attributes(), b.attributes())):
+            if not _same(x, y):
+                ok(layer.changeAttributeValue(fid, i, y, skipDefaultValues=True), f"change field {i} of feature {fid}")
+    for fid in sorted(set(after["added"]) - kept, reverse=True):     # QGIS counts new ids down
+        ok(layer.addFeature(QgsFeature(after["added"][fid])), "add a feature")
+
+
+def _alike(now, after):
+    """The same unsaved edits, the features added in the step compared in the order they were added."""
+    if now["deleted"] != after["deleted"] or set(now["geoms"]) != set(after["geoms"]) \
+            or set(now["attrs"]) != set(after["attrs"]):
+        return False
+    if any(_wkb(g) != _wkb(now["geoms"][fid]) for fid, g in after["geoms"].items()):
+        return False
+    if any(set(vals) != set(now["attrs"][fid]) or not all(_same(v, now["attrs"][fid][i]) for i, v in vals.items())
+           for fid, vals in after["attrs"].items()):
+        return False
+    kept = set(now["added"]) & set(after["added"])
+    pairs = [(fid, fid) for fid in kept] + list(zip(sorted(set(now["added"]) - kept, reverse=True),
+                                                     sorted(set(after["added"]) - kept, reverse=True)))
+    if len(now["added"]) != len(after["added"]) or len(pairs) != len(after["added"]):
+        return False
+    return all(_wkb(now["added"][a].geometry()) == _wkb(after["added"][b].geometry())
+               and len(now["added"][a].attributes()) == len(after["added"][b].attributes())
+               and all(_same(x, y) for x, y in zip(now["added"][a].attributes(), after["added"][b].attributes()))
+               for a, b in pairs)
 
 
 def precincts_in_barangay(ws, brgy_feat):
@@ -490,9 +677,18 @@ def _int(v):
         return 0
 
 
+def _not_yet(f, row):
+    """The values of `row` that feature `f` does not hold yet (a field its layer does not have is left out)."""
+    def plain(v):
+        return None if v is None or str(v) == "NULL" else v
+    return {n: v for n, v in row.items() if f.fields().indexOf(n) >= 0 and plain(f[n]) != plain(v)}
+
+
 def _write(layer, changes):
     """changes: {fid: {field_name: value}}; uses the edit buffer when the layer is being edited."""
     idx = {n: layer.fields().indexOf(n) for row in changes.values() for n in row}
+    if layer.isEditable() and not changes:
+        return                                   # no empty step for Undo to find
     if layer.isEditable():
         layer.beginEditCommand("COMELEC Cagayan QGIS: update totals")
         for fid, row in changes.items():
@@ -513,6 +709,8 @@ def recompute_totals(ws, save=False, project=None):
     A voting center counts the precincts that vote there, from any barangay of the EO's area (voting_centers.py); a
     barangay's TOT_VC is the number of voting centers its precincts vote at, wherever they stand, and VC_1 the one
     most of them use. A spin-off that votes at another school (the POP) counts there, with its POP voters.
+    Only the counts that changed are written: Run checks and the atlas count again too, and with a layer open for
+    editing that must not leave "Unsaved changes" when nothing changed.
     save=True (a command or its Undo, which save themselves): totals written into a layer being edited (barangays,
     voting centers) are saved too, so no unsaved "update totals" step is left for the panel's Undo to find."""
     from . import voting_centers as VC
@@ -562,8 +760,8 @@ def recompute_totals(ws, save=False, project=None):
         if _txt(f["VC_NAME"]):
             stands.setdefault(brgy_key(f), set()).add(_txt(f["VC_NAME"]))
         v = per_vc.get(f.id(), zero)
-        vc_changes[f.id()] = {"TOT_M_PRC": v["m"], "TOT_D_PRC": v["d"], "TOT_PRC": v["m"] + v["d"],
-                              "MALE_REG": v["male"], "FEMALE_REG": v["female"], "TOT_RV": v["rv"]}
+        vc_changes[f.id()] = _not_yet(f, {"TOT_M_PRC": v["m"], "TOT_D_PRC": v["d"], "TOT_PRC": v["m"] + v["d"],
+                                          "MALE_REG": v["male"], "FEMALE_REG": v["female"], "TOT_RV": v["rv"]})
 
     b_changes = {}
     for f in ws.barangays.getFeatures():
@@ -571,13 +769,14 @@ def recompute_totals(ws, save=False, project=None):
         main = sorted(b["vcs"].values(), key=lambda x: (-x[1], VC.norm(x[0])))
         if not main:   # no precinct drawn (or none with a voting center) yet: the points that stand in it
             main = [(n, 0) for n in sorted(stands.get(brgy_key(f), ()), key=VC.norm)]
-        b_changes[f.id()] = {"TOT_M_PRC": b["m"], "TOT_D_PRC": b["d"], "TOT_PRC": b["m"] + b["d"],
-                             "TOT_CPS": len(b["cps"]), "TOT_VC": len(main), "VC_1": main[0][0] if main else None,
-                             "MALE_REG": b["male"], "FEMALE_REG": b["female"], "TOT_RV": b["rv"]}
+        b_changes[f.id()] = _not_yet(f, {"TOT_M_PRC": b["m"], "TOT_D_PRC": b["d"], "TOT_PRC": b["m"] + b["d"],
+                                         "TOT_CPS": len(b["cps"]), "TOT_VC": len(main),
+                                         "VC_1": main[0][0] if main else None,
+                                         "MALE_REG": b["male"], "FEMALE_REG": b["female"], "TOT_RV": b["rv"]})
     if b_changes:
-        _write(ws.barangays, b_changes)
+        _write(ws.barangays, {fid: row for fid, row in b_changes.items() if row})
     if vc_changes:
-        _write(ws.voting_centers, vc_changes)
+        _write(ws.voting_centers, {fid: row for fid, row in vc_changes.items() if row})
     if save:
         for layer in (ws.barangays, ws.voting_centers):
             if layer.isEditable() and layer.isModified():

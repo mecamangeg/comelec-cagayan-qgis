@@ -1,14 +1,15 @@
 """The guided EO screens (1.4.0, phase 3; docs/eo-mode-plan-2026-12-11.md, "What the EO sees").
 
 In EO mode the panel opens on a status card (the town, the kit ID, the POP and its date, the territories checked and
-left, what waits) with one button, Next step. The seven steps are screens with Back and Next:
+left, what waits) with one button, Next step. The seven steps are screens with one row on top (1.5.0-beta2): back, the
+step's title, next, the status card (i) and Clean view (the eye). A step's words fold to one line, About this step.
 
 1. Open my kit: the kit checks (QGIS's version, the add-on's version against the kit's, a kit opened from inside its
    ZIP, a synced or read-only folder), then the Setup page (the mode line, Open workspace).
 2. Update from the POP: the POP in use and what waits, Go back to a restore point, then the Voters page (Import POP).
 3. Review what changed: one precinct at a time (new in the POP, dropped from it, changed since the kit, a check that
    no longer holds), with From one precinct, From several precincts, Give its land to one precinct, Territory checked.
-4. Adjust boundaries: Territory checked (click a precinct), Place a voting center, then the Draw page.
+4. Adjust boundaries: the voting centers to place (folded), then the Draw page. Its tools are the icons at the top.
 5. Check: the Check page. 6. Make the atlas: the Maps page. 7. Send back: the return ZIP (returns.py).
 
 The steps with a page of the panel show it under their header: the tab bar is hidden, and a page the add-on opens by
@@ -24,17 +25,17 @@ import tempfile
 from html import escape
 
 from qgis.core import Qgis, QgsCoordinateTransform, QgsGeometry, QgsProject, QgsSettings
-from qgis.gui import QgsMapToolEmitPoint, QgsRubberBand
+from qgis.gui import QgsRubberBand
 from qgis.PyQt.QtCore import QEvent, QSize, Qt, QTimer, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                                 QMessageBox, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                                 QWidget)
+                                 QMessageBox, QScrollArea, QSizePolicy, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import eo_mode, locks, pop_check, pop_import, pop_table, returns
 from . import precincts as P
 from . import snapshots as S
 from .compat import as_written, bar_text, exec_dialog, plain_box
+from .dialogs import FitTable
 
 TITLE = "COMELEC Cagayan QGIS"
 STEPS = (("open", "Open my kit"), ("update", "Update from the POP"), ("review", "Review what changed"),
@@ -45,6 +46,7 @@ TAB = {"open": 0, "update": 2, "adjust": 1, "check": 3, "atlas": 4}   # the pane
 STEP_OF_TAB = {i: KEYS.index(k) for k, i in TAB.items()}
 OWN = ("review", "send")                         # the steps with a screen of their own (no page under them)
 GUIDE = -2                                       # the Guide page, reached from a help link (not a step)
+GUIDE_AT = {"adjust": "adjust", "check": "check", "atlas": "maps"}   # where the Guide explains a step; else "eo-steps"
 NEXT_STEP = "precinct_maker/eo_step/"            # + a hash of the map file's path: the step to do next
 INTRO = {
     "open": "Open your kit's map file from its own folder. The add-on checks that the kit can be worked on safely "
@@ -53,8 +55,9 @@ INTRO = {
               "change before anything is written; a restore point is saved first.",
     "review": "Each precinct the update or your work changed, one at a time. Show it on the map, give a new precinct "
               "its land, give a dropped precinct's land to a neighbour, then mark its territory checked.",
-    "adjust": "Choose a barangay. Move boundaries (the neighbour follows), give land, describe territories, place "
-              "voting centers and add sitios or puroks. Mark each territory checked when it is right.",
+    "adjust": "Choose a barangay, then work with the icons at the top: adjust boundaries (drag a precinct's points; "
+              "the neighbour follows), give land, place voting centers, add sitios or puroks. <b>More</b> has Describe "
+              "territories. Mark each territory checked when it is right.",
     "check": "Run the checks: gaps, overlaps, precincts outside their barangay, missing descriptions, and the map "
              "against the stored POP. Over 200 voters is a warning only.",
     "atlas": "Every page prints the date of the POP it was made from. In the precinct atlas, a barangay that waits "
@@ -393,6 +396,15 @@ def _label(no, rv):
 
 
 # ------------------------------------------------------------------------------------------ the panel
+class Fitted(QFrame):
+    """What a step and the status card scroll: as tall as it needs at the panel's width. A layout's own least height
+    counts wrapped words and buttons at their narrowest; a scroll area takes it, and showed a scroll bar over empty
+    space."""
+
+    def minimumSizeHint(self):
+        return QSize(super().minimumSizeHint().width(), 0)
+
+
 class FitScroll(QScrollArea):
     """A step's words and its part: as tall as they need at the panel's width, and able to shrink to a few lines with a
     scroll bar. A short screen (an EO's 768-pixel laptop) then scrolls the step instead of making QGIS taller than the
@@ -428,10 +440,18 @@ class FitScroll(QScrollArea):
             self.updateGeometry()      # another width: other line breaks
 
 
-class ReviewList(QTableWidget):
+class ReviewList(FitTable):
     """The review list: it fills the step's height, but asks for only a few rows, so on a short screen the buttons under
-    it stay in sight (a table's own size hint, about 200 px, pushed them out of the step)."""
+    it stay in sight (a table's own size hint, about 200 px, pushed them out of the step). What changed, the column that
+    says what to do, gets the most room, with the barangay above its words. The other two take what their words need, up
+    to a share of the width, then wrap ("Checked (referred to the province)" left What changed a few letters wide)."""
     ROWS = 4
+    NARROW = 330
+
+    def fit(self):
+        self.heading(0, "Precinct", "Pre-\ncinct")
+        self.share({0: 0.3, 2: 0.29})
+        super().fit()
 
     def sizeHint(self):
         s = super().sizeHint()
@@ -444,10 +464,11 @@ class StepsPanel(QWidget):
 
     def __init__(self, dock):
         super().__init__(dock)
-        from .dock import Reflow, _button, _wrap
+        from .dock import QGIS_ICONS, GiveWayLayout, Reflow, ToolIcon, _button, _guarded, _wrap
         from .dialogs import Banner
         self.dock = dock
         self.step = -1                          # -1: the status card; GUIDE: the Guide page; else the step's index
+        self._before = -1                       # where the Guide's back goes: the step the EO came from, or the card
         self._switching = False
         self._checks, self._checks_for = [], None
         self._items = []
@@ -461,7 +482,7 @@ class StepsPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
 
         # the status card
-        self.card = QFrame()
+        self.card = Fitted()
         self.card.setFrameShape(QFrame.Shape.StyledPanel)
         cv = QVBoxLayout(self.card)
         self.card_text = _wrap("")
@@ -486,36 +507,48 @@ class StepsPanel(QWidget):
         self.card_area = self.dock._scroll(self.card)    # a short or narrow panel scrolls the card
         lay.addWidget(self.card_area, 1)
 
-        # a step: its header, Back / Status / Next, its words, its own part
+        # a step: one row with back, its title, next, the status card and Clean view; its words, folded; its own part
         self.frame = QWidget()
-        fv = QVBoxLayout(self.frame)
+        fv = GiveWayLayout(self.frame)
         fv.setContentsMargins(0, 0, 0, 0)
+
+        def icon(name, spoken, text, press):
+            return ToolIcon(f"{QGIS_ICONS}{name}.svg", spoken, text, text, lambda: _guarded(press, dock), tool=False)
+        self.back_btn = icon("mActionArrowLeft", "Previous step", "Back", self.back)
         self.header = QLabel()
         self.header.setWordWrap(True)
         self.header.setAccessibleName("Step title")
-        fv.addWidget(self.header)
-        self.back_btn = _button("◀ Back", self.back, "The step before this one")
-        self.back_btn.setAccessibleName("Previous step")
-        self.card_btn = _button("Status", self.show_card, "The status card")
-        self.card_btn.setAccessibleName("Status card")
-        self.fwd_btn = _button("Next ▶", self.forward, "The step after this one")
-        self.fwd_btn.setAccessibleName("Continue to the next step")
-        nav = QHBoxLayout()                    # one row (a Reflow took two: the panel's least height grew)
-        nav.setContentsMargins(0, 0, 0, 0)
-        for b in (self.back_btn, self.card_btn, self.fwd_btn):
-            nav.addWidget(b)
-        fv.addLayout(nav)
+        self.fwd_btn = icon("mActionArrowRight", "Continue to the next step", "Next", self.forward)
+        self.card_btn = icon("mActionPropertiesWidget", "Status card", "Status", self.show_card)
+        self.card_btn.hint("Status card", "Your town, the kit and its POP, what is checked and what waits, and all seven "
+                           "steps.")
+        self.clean_btn = dock._clean_icon()
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(1)
+        for w in (self.back_btn, self.header, self.fwd_btn, self.card_btn, self.clean_btn):
+            bar.addWidget(w, 1 if w is self.header else 0)
+        fv.addLayout(bar)
+        self.about = dock._group("about", "About this step", folded_first=True)
         self.intro = _wrap("")
         self.intro.setAccessibleName("What this step does")
-        body = QWidget()
+        link = QLabel("<a href='#'>How does this step work? (Guide)</a>")
+        link.setWordWrap(True)
+        link.linkActivated.connect(lambda _l: dock.show_guide(
+            GUIDE_AT.get(KEYS[self.step] if self.step >= 0 else "", "eo-steps")))
+        av = QVBoxLayout(self.about.inner)
+        av.addWidget(self.intro)
+        av.addWidget(link)
+        body = Fitted()
         bv = QVBoxLayout(body)
         bv.setContentsMargins(0, 0, 0, 0)
-        bv.addWidget(self.intro)
+        bv.addWidget(self.about)
         self.page_box = QVBoxLayout()           # each step's own part; only the step's is shown
         self.page_box.setContentsMargins(0, 0, 0, 0)
         bv.addLayout(self.page_box, 1)
-        self.body_area = FitScroll(body)        # the words and the part scroll; the header and the buttons stay
+        self.body_area = FitScroll(body)        # the words and the part scroll; the row above them stays whole
         fv.addWidget(self.body_area, 1)
+        fv.scrolls = (self.body_area,)
         self.page = {}
 
         # 1 Open my kit
@@ -561,11 +594,9 @@ class StepsPanel(QWidget):
         self.review.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.review.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.review.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.review.setWordWrap(True)
         self.review.verticalHeader().setVisible(False)
         hh = self.review.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)     # the others: ReviewList.fit
         self.review.setAccessibleName("Review list")
         self.review.itemSelectionChanged.connect(self._review_selected)
         self.review.cellDoubleClicked.connect(lambda *_: self.show_item())
@@ -592,21 +623,21 @@ class StepsPanel(QWidget):
                             (self.give_one_btn, False), (self.checked_btn, False), (self.next_item_btn, False)]))
         self._add_page("review", w)
 
-        # 4 Adjust boundaries
+        # 4 Adjust boundaries: its tools are the icons at the top; here, the voting centers with no point yet
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
-        self.adjust_checked_btn = _button("Territory checked (click a precinct)...", self.pick_checked,
-                                          "Click a precinct whose territory is right, then say why")
-        self.adjust_checked_btn.setAccessibleName("Territory checked, click a precinct")
+        self.unplaced = dock._group("unplaced", "Voting centers to place", folded_first=True)
+        uv = QVBoxLayout(self.unplaced.inner)
+        self.unplaced_text = _wrap("")
+        self.unplaced_text.setAccessibleName("Voting centers not placed yet")
+        uv.addWidget(self.unplaced_text)
         self.place_btn = _button("Place a voting center...", self.place_vc,
                                  "A voting center of the POP with no point on the map: choose it, then click where it "
                                  "stands")
         self.place_btn.setAccessibleName("Place a voting center")
-        v.addWidget(Reflow([(self.adjust_checked_btn, False), (self.place_btn, False)]))
-        self.unplaced_text = _wrap("")
-        self.unplaced_text.setAccessibleName("Voting centers not placed yet")
-        v.addWidget(self.unplaced_text)
+        uv.addWidget(Reflow([(self.place_btn, True)]))
+        v.addWidget(self.unplaced)
         self._add_page("adjust", w)
 
         for key in ("check", "atlas"):
@@ -633,6 +664,8 @@ class StepsPanel(QWidget):
         self._add_page("guide", QWidget())
         lay.addWidget(self.frame, 1)
         self.frame.setVisible(False)
+        for fold in (self.about, self.unplaced):
+            fold.follow(False)                  # as the EO left them; one line until then
 
     def _add_page(self, key, w):
         w.setVisible(False)
@@ -660,6 +693,12 @@ class StepsPanel(QWidget):
             self._stretch(False)
         else:
             self.show_card()
+
+    def show_words(self):
+        """Clean view (dock._show_words): About this step is hidden, and the eye is marked. The Guide page has no words
+        of its own either."""
+        self.about.setVisible(self.step != GUIDE and not self.dock.clean)
+        self.clean_btn.mark(self.dock.clean)
 
     def _stretch(self, own):
         lay = getattr(self.dock, "body_layout", None)
@@ -716,20 +755,28 @@ class StepsPanel(QWidget):
             QMessageBox.information(d, TITLE, "Open your kit first (step 1).")
             i = 0
         self._clear_bands()
+        if i == GUIDE and self.step != GUIDE:
+            self._before = self.step
         self.step = i
         self.card_area.setVisible(False)
         self.frame.setVisible(True)
         key = "guide" if i == GUIDE else KEYS[i]
         if i == GUIDE:
             self.header.setText("<b>Guide</b>")
-            self.intro.setText("How the panel works. Press Status to go back to the status card.")
         else:
             self.header.setText(f"<b>Step {int(i) + 1} of {len(STEPS)}: {NAMES[i]}</b>")
             self.intro.setText(INTRO[key])
             if remember:
                 self._remember(i)
-        self.back_btn.setEnabled(i > 0)
-        self.fwd_btn.setEnabled(i != GUIDE and i < len(STEPS) - 1)
+        to = self._before if i == GUIDE else i - 1
+        self.back_btn.hint("Back", f"Step {to + 1}: {NAMES[to]}." if to >= 0 else
+                           "The status card." if i == GUIDE else "This is the first step.")
+        self.back_btn.setEnabled(i == GUIDE or i > 0)
+        last = i == len(STEPS) - 1
+        self.fwd_btn.hint("Next", "This is the last step." if last else "Go back to your step first." if i == GUIDE
+                          else f"Step {i + 2}: {NAMES[i + 1]}.")
+        self.fwd_btn.setEnabled(i != GUIDE and not last)
+        self.show_words()
         self._show_page(key)
         tab = d.tabs.count() - 1 if i == GUIDE else TAB.get(key)
         own = tab is None
@@ -741,8 +788,10 @@ class StepsPanel(QWidget):
             finally:
                 self._switching = False
         d.tabs.setVisible(not own)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred,       # under a page: no taller than its words and buttons
-                           QSizePolicy.Policy.Expanding if own else QSizePolicy.Policy.Maximum)
+        # under a page (stretch 0) it is as tall as its words need at the panel's width. Never the policy Maximum: that
+        # is the height at its preferred width, and a narrow panel cut the title's last line off
+        self.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Expanding if own else QSizePolicy.Policy.Preferred)
         self.fill_step()
 
     def follow_tab(self, index):
@@ -764,7 +813,12 @@ class StepsPanel(QWidget):
         self.show_step(self.next_index())
 
     def back(self):
-        if self.step > 0:
+        """The step before this one; from the Guide, where the EO came from."""
+        if self.step == GUIDE and self._before < 0:
+            self.show_card()
+        elif self.step == GUIDE:
+            self.show_step(self._before)
+        elif self.step > 0:
             self.show_step(self.step - 1)
 
     def forward(self):
@@ -800,7 +854,7 @@ class StepsPanel(QWidget):
                 self._fill_update()
             elif key == "review":
                 self._fill_review()
-            elif key == "adjust" and not light:
+            elif key == "adjust":
                 self._fill_adjust()
             elif key == "send":
                 self._fill_send()
@@ -901,13 +955,13 @@ class StepsPanel(QWidget):
                       it["rv_now"] not in (None, "") and str(it["rv_then"]) != str(it["rv_now"])
                       else str(it["rv_now"] if it["rv_now"] not in (None, "") else it["rv_then"] or ""))
             what = it["what"] if not voters or "voters" in it["what"] else f"{it['what']}; {voters} voters"
-            for c, text in enumerate((f"{it['prc']}\n{it['brgy']}", what, short_stage(it["stage"]))):
+            for c, text in enumerate((str(it["prc"]), f"{it['brgy']}\n{what}", short_stage(it["stage"]))):
                 cell = QTableWidgetItem(text)
                 cell.setToolTip(as_written(it["stage"] if c == 2 else text))
                 if c == 2 and it["stage"].startswith(("Territory checked", returns.REVIEWED, locks.FINAL)):
                     cell.setForeground(QColor("#1b6e2e"))
                 r.setItem(row, c, cell)
-        r.resizeRowsToContents()
+        r.fit()
         r.blockSignals(False)
         done = len([i for i in self._items if i["stage"].startswith(("Territory checked", returns.REVIEWED,
                                                                      locks.FINAL))])
@@ -1107,7 +1161,7 @@ class StepsPanel(QWidget):
             if nxt is not None:
                 self.select(nxt["prc"])
         else:
-            self.fill_card()
+            self._refresh_now()          # the card, or the step that shows: the icon works in every step
         return reason
 
     # ---------------------------------------------------------------- 4. Adjust boundaries
@@ -1121,17 +1175,18 @@ class StepsPanel(QWidget):
         except Exception:  # noqa: BLE001 - only a count
             left = []
         self.place_btn.setEnabled(bool(left))
-        names = escape(", ".join(v["name"] for v in left[:6]))      # the POP's spelling: shown as written
-        self.unplaced_text.setText(
-            f"Voting centers not placed yet: {names}" + (f" and {len(left) - 6} more" if len(left) > 6 else "")
-            if left else "Every voting center of the POP has its point on the map.")
+        self.unplaced.setTitle(f"Voting centers to place: {len(left)}" if left else "Voting centers: all placed")
+        names = escape("\n".join(f"• {v['name']}" for v in left))             # the POP's spelling: shown as written
+        self.unplaced_text.setText(names.replace("\n", "<br>") if left else
+                                   "Every voting center of the POP has its point on the map.")
 
     def pick_checked(self):
+        """The icon Territory checked (dock._tool_strip): click a precinct whose territory is right, then say why."""
         d = self.dock
         if d.ws is None:
             return
         d._pick_precinct("Click the precinct whose territory is right.", self._checked_clicked,
-                         ("Territory checked", "click a precinct whose territory is right"))
+                         ("Territory checked", "Click a precinct whose territory is right"), icon="checked")
 
     def _checked_clicked(self, f):
         no = (P._txt(f["PRC_NO"]) or "").upper()
@@ -1143,6 +1198,7 @@ class StepsPanel(QWidget):
 
     def place_vc(self):
         from . import voting_centers
+        from .tools import point_tool
         d = self.dock
         if d.ws is None:
             return None
@@ -1150,35 +1206,39 @@ class StepsPanel(QWidget):
         if not left:
             self._fill_adjust()
             return None
+        if d._edit("voting_centers") is None:              # a read-only file, a missing layer: said before the choice
+            return None
         items = [f"{v['name']} ({', '.join(v['precincts'])}; {v['voters']} voters)" for v in left]
         choice, ok = _choose(d, "Place a voting center", "Which voting center? Then click where it stands on the map.",
                              items, "Next")
         if not ok or choice not in items:
             return None
         name = left[items.index(choice)]["name"]
-        canvas = d.iface.mapCanvas()
-        tool = QgsMapToolEmitPoint(canvas)
-        tool.canvasClicked.connect(lambda pt, _b, n=name: self._place_at(n, pt))
-        self._place_tool = tool
-        d._set_tool(tool, ("Place a voting center", f"click where {name} stands"))
+        tool = self._place_tool = point_tool.ClickTool(d.iface.mapCanvas(), stop=d.stop_mode,
+                                                       clicked=lambda pt, n=name: self._place_clicked(n, pt))
+        d._set_tool(tool, ("Place a voting center", f"Click where {name} stands"), icon="vc")
         d.iface.messageBar().pushInfo(TITLE, bar_text(f"Click where {name} stands."))
         return name
 
+    def _place_clicked(self, name, pt):
+        from .dock import _guarded
+        return _guarded(lambda: self._place_at(name, pt), self.dock)
+
     def _place_at(self, name, pt):
-        from . import voting_centers
+        """Place voting center `name` at `pt` (map coordinates): one Undo step, saved at once (1.5.0-beta2): Undo takes
+        it off the map again."""
+        from . import quick
         d = self.dock
         canvas = d.iface.mapCanvas()
         tr = QgsCoordinateTransform(canvas.mapSettings().destinationCrs(), d.ws.voting_centers.crs(),
                                     QgsProject.instance())
-        try:
-            voting_centers.place(d.ws, name, tr.transform(pt))
-        except (ValueError, RuntimeError) as exc:
-            QMessageBox.warning(d, TITLE, as_written(str(exc)))
+        plan = quick.plan_place(d.ws, name, tr.transform(pt))
+        if not plan.ok:
+            QMessageBox.warning(d, TITLE, as_written(plan.error))
             return None
-        d.stop_mode()
-        d.iface.messageBar().pushSuccess(TITLE, bar_text(f"{name} placed. Move a voting center moves it again."))
-        canvas.refresh()
-        d.refresh()
+        if d._run_plan(plan, source="button") is None:
+            return None
+        d.stop_mode(done=True)
         self._fill_adjust()
         return name
 

@@ -495,7 +495,8 @@ def _coverage_places(ws, brgy, bg, polys, gap_width_m, width, reach, back):
             msg = f"Edge of {named[0]} does not match its neighbour exactly here (gap or overlap {size})."
         apart.transform(back)
         out.append(Issue(WARNING, "coverage_edge", brgy, " / ".join(named),
-                         msg + " Fix it with Move boundary: drag the corners of one side onto the other.", apart))
+                         msg + " Fix it with Move boundary (under More ▾ in EO mode): drag the corners of one side "
+                               "onto the other.", apart))
     return out
 
 

@@ -2,19 +2,26 @@
 the panel's Undo puts them back exactly. Stored in the workspace GeoPackage (table ai_undo), so an undo survives
 a restart of QGIS and travels with the file. The last KEEP commands can be undone, newest first.
 
-  take(ws, brgy_key, label, source="", comment=None, vc_fids=()) -> id   before the change (saves the barangay as it
-                                    is); source = who or what made it (SOURCES); comment = {"id", "before"}: the comment
-                                    the change was made for, put back as it was by undo (comments.put_back);
-                                    vc_fids = voting centers whose points the change moves: their points are saved too
-                                    (an approved AI proposal to move a voting center), and undo puts them back
+  take(ws, brgy_key, label, source="", comment=None, vc_fids=(), place_fids=(), before=None) -> id
+                                    before the change (saves the barangay as it is); source = who or what made it
+                                    (SOURCES); comment = {"id", "before"}: the comment the change was made for, put back
+                                    as it was by undo (comments.put_back); vc_fids = voting centers whose points the
+                                    change moves: their points are saved too (moving a voting center), and undo puts
+                                    them back; place_fids = sitio / purok points whose fields the change edits (their
+                                    form), saved whole; before = copy_before()'s copy, made earlier
+  copy_before(ws, brgy_key, ...) -> copy   what take() saves, made now and kept in memory: the form's step makes it
+                                    before the form opens and writes it only when the form changed something
+  add_part(ws, sid, "voting_centers" or "places", [{"fid", "absent": True}])   a point the change added (a placed
+                                    voting center, a new sitio / purok): undo removes it, redo adds it again
   finish(ws, sid)                   after the change (remembers the result, to warn when it was edited since)
-  last(ws) -> {id, created, label, brgy, edited_since} or None
+  last(ws) -> {id, created, label, brgy, edited_since, town, redoable} or None
   peek(ws) -> {id, created, label, brgy} or None   the same, quickly (for the panel's Undo label)
-  undo(ws, force=False, keep=True) -> label   raises EditedSince when the barangay was changed after the command
-                                    (unless force). The entry stays, marked undone (keep=False forgets it: a command
-                                    that failed part-way and was put back)
+  undo(ws, force=False, keep=True, no_redo="") -> label   raises EditedSince when the barangay was changed after
+                                    the command (unless force). The entry stays, marked undone (keep=False forgets it:
+                                    a command that failed part-way and was put back). no_redo: why Redo may not put it
+                                    back (quick._undo: it made or removed locks)
   drop(ws, sid)                     forget one (a command that changed nothing)
-  history(ws) -> [{id, created, label, brgy, source, by, undone}]   newest first, undone ones included (History)
+  history(ws) -> [{id, created, label, brgy, source, by, undone, redone}]   newest first, undone ones included
 
 key TOWN instead of a barangay's key: the whole town (every precinct, the whole POP table and the barangays' order in
 the POP, POP_ORDER), for Renumber precincts, which changes numbers in every barangay, and Import POP, which also
@@ -31,7 +38,8 @@ Stages (1.4.0): a command that marks a territory checked (Checked on the ground)
 precinct_stages. finish() notes the rows the command wrote, and undo takes exactly those back: a check made by hand
 since stays.
 
-Undone entries stay in the list (UNDONE = when), without their saved copy; last(), peek() and undo() skip them.
+Undone entries stay in the list (UNDONE = when); last(), peek() and undo() skip them. They keep their saved copy
+only while Redo can put them back (below).
 Workspaces whose undo table was made by 1.2.0-beta or earlier lack SOURCE and UNDONE: the columns are added on the
 next write, and reading works without them. A saved copy without voting-center points (every one made before
 1.2.0-beta3) is undone as before.
@@ -40,6 +48,26 @@ Each saved precinct has its shape twice: the 9-decimal text that the signature a
 1.3.0-beta9 the exact shape (WKB, as hex), which undo puts back. The text alone moves a corner by up to half a
 billionth of a degree, and a territory with a hairline slit (QGIS 3.34 leaves some after Give area) then crosses
 itself: QGIS 3.34 cannot split it. A copy made before has only the text, and is put back from it as before.
+
+Redo (1.5.0-beta2, docs/panel-redesign/build-plan.md): Undo keeps what it replaces, so Redo can put it back.
+  The history is a line with a cursor: Undo takes the newest step still done; Redo the oldest step undone since then.
+  Before Undo writes anything it saves the step's Redo copy (REDO, JSON): the barangay as it is (precincts with
+  exact shapes, POP rows, the step's voting center and sitio / purok points with their fields, blocks) and the check
+  rows it is about to delete. The step's saved copy from before (DATA, AFTER) stays: Redo makes the step undoable
+  again. The Redo copy also holds "sig" (full_signature right after the Undo: precincts, points, blocks, POP rows,
+  check rows), and from the start of a Redo "redo_mark" (the newest stage row then). A point Undo removed (a placed
+  voting center, an added sitio) is added again under its own id (its fid in the file, which no other point gets):
+  the steps after it on the line find it by that id.
+  redo(ws) -> label     refuses (EditedSince) when the barangay changed since the Undo; nothing is written then
+  peek_redo(ws) -> {id, label, brgy, created, ok, why} or None   quickly, for the panel's Redo label
+  redo_changes(ws, sid) -> numbers   the precincts Redo of entry sid would change (the final-precinct check)
+  end_redo(ws)          nothing can be redone any more: finish() does it (a new step that changed something; one that
+                        failed leaves Redo as it was), restore(), and the panel when QGIS's own drawing is saved (not
+                        inside own_writes(): Undo's and Redo's own saves)
+  Steps of the whole town, steps made for a comment and steps that made or removed locks are not redone (their
+  REDO holds {"why": ...}). Undo and Redo that stop part-way are finished by pressing them again: Undo uses the copy
+  it saved first (state "undoing"); Redo, marked "redoing" first, deletes the check rows it had added, then redoes.
+  When something else is changed instead, a Redo that stopped part-way counts as done: Undo can take it back.
 
 Restore points (1.4.0, EO mode): copies of the whole map file, so the EO can go back further than Undo.
   keep_as_issued(ws) -> path        a kit's file as issued, copied once at its first open (<Town>_Precincts.as_issued
@@ -56,6 +84,7 @@ Restore points (1.4.0, EO mode): copies of the whole map file, so the EO can go 
                                     file as it was is kept as a restore point first, so going back can itself be
                                     undone; unsaved edits are dropped
 """
+import contextlib
 import datetime
 import hashlib
 import json
@@ -69,11 +98,11 @@ from . import blocks as B
 from . import comments as C
 from . import pop_table
 from . import precincts as P
-from .compat import log_warning
+from .compat import log_warning, roll_back
 
 ogr.UseExceptions()
 TABLE = "ai_undo"
-FIELDS = ("CREATED", "LABEL", "BRGY_KEY", "BRGY", "DATA", "AFTER", "SOURCE", "UNDONE")
+FIELDS = ("CREATED", "LABEL", "BRGY_KEY", "BRGY", "DATA", "AFTER", "SOURCE", "UNDONE", "REDO", "REDONE")
 KEEP = 30
 # who or what made a change, as History shows it
 SOURCES = {"button": "Button", "command": "Typed command", "menu": "Right-click menu",
@@ -81,6 +110,26 @@ SOURCES = {"button": "Button", "command": "Typed command", "menu": "Right-click 
 NOT_RECORDED = "Not recorded"
 TOWN = "*"                       # the key of an undo point for the whole town (no barangay key is "*")
 TOWN_NAME = "all barangays"      # how History and the Undo question name it
+# Redo (1.5.0-beta2): why a step cannot be redone, as the panel's Redo hint says it
+WHY_TOWN = "it was a step for the whole town"
+WHY_COMMENT = "it was made for a comment"
+WHY_LOCKS = "it made or removed final (locked) precincts"
+_OWN = [0]                       # > 0 inside own_writes()
+
+
+@contextlib.contextmanager
+def own_writes():
+    """The saves Undo and Redo make themselves: a save of a workspace layer then does not end Redo (end_redo)."""
+    _OWN[0] += 1
+    try:
+        yield
+    finally:
+        _OWN[0] -= 1
+
+
+def writing():
+    """True inside own_writes()."""
+    return _OWN[0] > 0
 
 
 class EditedSince(ValueError):
@@ -137,12 +186,16 @@ def _pop_rows(gpkg, key):
     return [dict(r) for r in pop.rows.values() if _mine(key, pop_table._key(r.get("BRGY_CODE"), r.get("BRGY")))]
 
 
-def signature(ws, key, vc_fids=()):
+def signature(ws, key, vc_fids=(), place_fids=()):
     """What the barangay's precincts look like now (numbers, data, shapes), as one short hash; with `vc_fids`, the
-    points of those voting centers too (a snapshot that holds them)."""
+    points of those voting centers too (a snapshot that holds them); with `place_fids`, those sitio / purok points
+    (their fields and place)."""
     rows = sorted((json.dumps(_row(f), sort_keys=True, default=str) for f in _feats(ws, key)))
     for fid in sorted(vc_fids):
         rows.append(f"voting center {fid}: {_point_wkt(ws, fid)}")
+    for fid in sorted(place_fids):
+        p = _point_row(ws, fid, "places", attrs=True)
+        rows.append(f"place {fid}: {json.dumps({k: p.get(k) for k in ('attrs', 'wkt')}, sort_keys=True, default=str)}")
     rows += B.signature_rows(ws, key)   # street blocks: none for a barangay without them (signature as before)
     return hashlib.sha1("\n".join(rows).encode(), usedforsecurity=False).hexdigest()
 
@@ -156,7 +209,7 @@ def _order(ws):
     return {str(f.id()): _plain(f["POP_ORDER"]) for f in lyr.getFeatures()}
 
 
-def _restore_order(ws, saved):
+def _restore_order(ws, saved, what="Undo"):
     """Put the barangays' order in the POP back as the saved copy has it (only the values that differ; a barangay
     deleted since is left alone). Saved at once; the layer stays as it was: editing or not."""
     now = _order(ws)
@@ -172,13 +225,27 @@ def _restore_order(ws, saved):
     if lyr.isModified():
         if not lyr.commitChanges(False):
             msg = "; ".join(lyr.commitErrors())
-            lyr.rollBack(False)
-            raise RuntimeError(f"Undo could not be saved: {msg}")
+            roll_back(lyr, False)
+            raise RuntimeError(f"{what} could not be saved: {msg}")
         lyr.reload()                                       # QGIS 4 + GDAL: make sure the save reaches the file
 
 
-def _point_wkt(ws, fid):
-    vl = ws.layers.get("voting_centers")
+def _point_row(ws, fid, role="voting_centers", attrs=False):
+    """A voting center's point (or, role "places", a sitio's or purok's) for a saved copy: {"fid", "wkt"} (what the
+    signature reads) and its exact shape ("wkb", from 1.5.0-beta2: Redo puts back a point moved by hand to the last
+    digit, as a precinct); with `attrs`, its fields too, so it can be added again once it is gone."""
+    vl = ws.layers.get(role)
+    f = vl.getFeature(int(fid)) if vl is not None else QgsFeature()
+    row = {"fid": int(fid), "wkt": f.geometry().asWkt(9) if f.isValid() and f.hasGeometry() else ""}
+    if row["wkt"]:
+        row["wkb"] = bytes(f.geometry().asWkb().toHex()).decode("ascii")
+    if attrs and f.isValid():
+        row["attrs"] = {n: _plain(f[n]) for n in f.fields().names() if n.lower() != "fid"}
+    return row
+
+
+def _point_wkt(ws, fid, role="voting_centers"):
+    vl = ws.layers.get(role)
     f = vl.getFeature(int(fid)) if vl is not None else QgsFeature()
     return f.geometry().asWkt(9) if f.isValid() and f.hasGeometry() else ""
 
@@ -192,36 +259,78 @@ def _data(r):
     return data if isinstance(data, dict) else {}
 
 
+def _fids(data, part):
+    """The points a saved copy holds in `part` ("voting_centers" or "places")."""
+    return [int(p["fid"]) for p in data.get(part) or [] if isinstance(p, dict) and "fid" in p]
+
+
 def _vc_fids(data):
     """The voting centers whose points a saved copy holds (none in a copy made before 1.2.0-beta3)."""
-    return [int(p["fid"]) for p in data.get("voting_centers") or [] if isinstance(p, dict) and "fid" in p]
+    return _fids(data, "voting_centers")
 
 
 def _sig(ws, r):
-    return signature(ws, r["BRGY_KEY"], _vc_fids(_data(r)))
+    data = _data(r)
+    return signature(ws, r["BRGY_KEY"], _vc_fids(data), _fids(data, "places"))
 
 
-def _restore_points(ws, points):
-    """Put voting-center points back where the saved copy has them (one save; the layer stays as it was: editing or
-    not). A voting center deleted since is left alone."""
-    vl = ws.layers.get("voting_centers")
+POINT_NAMES = {"voting_centers": ("voting centers", "voting center"), "places": ("sitios / puroks", "sitio / purok")}
+
+
+def _restore_points(ws, points, what="Undo", role="voting_centers"):
+    """Put voting-center points (or, role "places", sitio and purok points) back as the saved copy has them, in one
+    save; the layer stays as it was: editing or not. A point the copy says was not there ("absent": a placed voting
+    center, an added sitio) is removed. One that is gone is added again when the copy has its fields (Redo of those
+    steps), under its own id: the steps after it find it, and a Redo pressed again does not add it twice. Without them
+    (a move) it is left alone, as before. A sitio's fields go back too (its form); a voting center's are left as they
+    are."""
+    vl = ws.layers.get(role)
     if not points or vl is None:
         return
+    names, one = POINT_NAMES.get(role, (role, role))
     if vl.isModified() and not vl.commitChanges(False):   # pending edits first, so the undo is one clean save
         raise RuntimeError(f"Saving failed: {vl.commitErrors()}")
     was_editing = vl.isEditable()
     if not was_editing and not vl.startEditing():
-        raise RuntimeError("The voting centers layer cannot be edited (read-only file?)")
-    vl.beginEditCommand("COMELEC Cagayan QGIS: undo voting center move")
+        raise RuntimeError(f"The {names} layer cannot be edited (read-only file?)")
+    ids, again = set(vl.allFeatureIds()), set()
+    vl.beginEditCommand(f"COMELEC Cagayan QGIS: {what.lower()} {one} move")
     for p in points:
-        if p.get("wkt") and vl.getFeature(int(p["fid"])).isValid():
-            vl.changeGeometry(int(p["fid"]), QgsGeometry.fromWkt(p["wkt"]))
+        fid = int(p["fid"])
+        there = fid in ids
+        if p.get("absent"):
+            if there:
+                vl.deleteFeature(fid)
+            continue
+        if there:
+            if p.get("wkt"):
+                vl.changeGeometry(fid, _shape(p))   # exact when the copy has it (1.5.0-beta2), as a precinct
+            if role == "places" and p.get("attrs"):
+                f = vl.getFeature(fid)
+                new = {vl.fields().indexOf(k): v for k, v in p["attrs"].items()
+                       if vl.fields().indexOf(k) >= 0 and _plain(f[k]) != v}
+                if new:
+                    vl.changeAttributeValues(fid, new, skipDefaultValues=True)
+        elif p.get("attrs") and p.get("wkt"):
+            nf = QgsFeature(vl.fields())
+            for k, v in {**p["attrs"], "fid": fid}.items():   # the file gives a new row the id its fid field holds
+                if vl.fields().indexOf(k) >= 0:
+                    nf[k] = v
+            nf.setGeometry(_shape(p))
+            if not vl.addFeature(nf):
+                vl.destroyEditCommand()
+                if not was_editing:
+                    vl.rollBack()
+                raise RuntimeError(f"{what}: a point could not be added to the {names}")
+            again.add(fid)
     vl.endEditCommand()
     if not vl.commitChanges(not was_editing):
         msg = "; ".join(vl.commitErrors())
-        vl.rollBack(not was_editing)
-        raise RuntimeError(f"Undo could not be saved: {msg}")
+        roll_back(vl, not was_editing)
+        raise RuntimeError(f"{what} could not be saved: {msg}")
     vl.reload()                                            # QGIS 4 + GDAL: make sure the save reaches the file
+    if again - set(vl.allFeatureIds()):
+        raise RuntimeError(f"{what}: a point of the {names} did not come back under its own id")
 
 
 def _open(gpkg, write=False):
@@ -232,7 +341,7 @@ def _open(gpkg, write=False):
             lyr = ds.CreateLayer(TABLE, None, ogr.wkbNone, options=["FID=fid"])
         defn = lyr.GetLayerDefn()
         have = {defn.GetFieldDefn(i).GetName().upper() for i in range(defn.GetFieldCount())}
-        for name in FIELDS:                      # a new table, or an older one without SOURCE / UNDONE
+        for name in FIELDS:                      # a new table, or an older one without SOURCE / UNDONE / REDO
             if name not in have:
                 lyr.CreateField(ogr.FieldDefn(name, ogr.OFTString))
         return ds, lyr
@@ -261,17 +370,19 @@ def _active(gpkg):
     return [r for r in _all(gpkg) if not r["UNDONE"]]
 
 
-def take(ws, key, label, source="", comment=None, vc_fids=(), lock_signatures=None):
-    """Save the barangay (or the town) before a change; returns the entry's id. lock_signatures: Import POP's
-    locks.as_locked, the final precincts whose locks it makes follow it; their Undo puts the old signatures back
-    (locks.followed, locks.undone)."""
+def copy_before(ws, key, comment=None, vc_fids=(), lock_signatures=None, place_fids=()):
+    """What take() saves of the barangay (or the town), made now and kept in memory: {"key", "brgy", "data"}. Nothing is
+    written, and nothing that can be redone ends: the form's step makes it before the form opens, and gives it to
+    take(before=...) only when the form changed something."""
     feats = _feats(ws, key)
     brgy = TOWN_NAME if key == TOWN else (_txt(feats[0]["BRGY"]) if feats else key)
     data = {"precincts": [_saved_row(f) for f in feats], "pop": _pop_rows(ws.gpkg, key)}
     if comment:
         data["comment"] = comment
     if vc_fids:
-        data["voting_centers"] = [{"fid": int(fid), "wkt": _point_wkt(ws, fid)} for fid in vc_fids]
+        data["voting_centers"] = [_point_row(ws, fid) for fid in vc_fids]
+    if place_fids:
+        data["places"] = [_point_row(ws, fid, "places", attrs=True) for fid in place_fids]
     data["stage_before"] = _last_stage(ws)
     if B.layer(ws) is not None:   # street blocks: saved with the precincts, put back with them
         data["blocks"] = B.rows(ws, key, exact=True)
@@ -280,6 +391,15 @@ def take(ws, key, label, source="", comment=None, vc_fids=(), lock_signatures=No
         data["barangay_order"] = order
     if lock_signatures:
         data["lock_signatures"] = lock_signatures
+    return {"key": key, "brgy": brgy, "data": data}
+
+
+def take(ws, key, label, source="", comment=None, vc_fids=(), lock_signatures=None, place_fids=(), before=None):
+    """Save the barangay (or the town) before a change; returns the entry's id. lock_signatures: Import POP's
+    locks.as_locked, the final precincts whose locks it makes follow it; their Undo puts the old signatures back
+    (locks.followed, locks.undone). before: copy_before()'s copy of it, made earlier."""
+    before = before or copy_before(ws, key, comment, vc_fids, lock_signatures, place_fids)
+    key, brgy, data = before["key"], before["brgy"], before["data"]
     ds, lyr = _open(ws.gpkg, write=True)
     try:
         f = ogr.Feature(lyr.GetLayerDefn())
@@ -346,6 +466,8 @@ def _stages_since(ws, key, data):
 
 
 def finish(ws, sid):
+    """The change of entry `sid` is made and saved: what it left (AFTER, the stage rows it wrote) goes into the entry,
+    and what was undone before it cannot be redone any more."""
     rows = {r["id"]: r for r in _all(ws.gpkg)}
     if sid not in rows:
         return
@@ -360,6 +482,7 @@ def finish(ws, sid):
         lyr.SetFeature(f)
     finally:
         ds = None
+    end_redo(ws, data["stages_added"])
 
 
 def _delete_stages(gpkg, ids):
@@ -397,15 +520,37 @@ def drop(ws, sid):
         ds = None
 
 
-def _mark_undone(ws, sid):
-    """The entry stays in History as undone (with the time); its saved copy is no longer needed."""
+def _mark_undone(ws, sid, copy=None, why=""):
+    """The entry stays in History as undone (with the time). With a Redo `copy` its saved copy stays too: Redo makes
+    the step undoable again. Without one the saved copy is no longer needed, and REDO says `why` (if anything)."""
     ds, lyr = _open(ws.gpkg, write=True)
     try:
         f = lyr.GetFeature(sid)
         if f is not None:
-            f.SetField("UNDONE", f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}")
-            f.SetField("DATA", "")
-            f.SetField("AFTER", "")
+            f.SetField("UNDONE", _now())
+            if copy is not None:
+                f.SetField("REDO", json.dumps(copy))
+            else:
+                f.SetField("DATA", "")
+                f.SetField("AFTER", "")
+                f.SetField("REDO", json.dumps({"why": why}) if why else "")
+            lyr.SetFeature(f)
+    finally:
+        ds = None
+
+
+def _now():
+    return f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"
+
+
+def _set_fields(gpkg, sid, **vals):
+    """Write fields of entry `sid`."""
+    ds, lyr = _open(gpkg, write=True)
+    try:
+        f = lyr.GetFeature(sid)
+        if f is not None:
+            for k, v in vals.items():
+                f.SetField(k, v)
             lyr.SetFeature(f)
     finally:
         ds = None
@@ -418,12 +563,12 @@ def history(ws, n=KEEP):
     out = []
     try:
         if lyr is not None:
-            lyr.SetIgnoredFields([k for k in ("DATA", "AFTER") if lyr.GetLayerDefn().GetFieldIndex(k) >= 0])
+            lyr.SetIgnoredFields([k for k in ("DATA", "AFTER", "REDO") if lyr.GetLayerDefn().GetFieldIndex(k) >= 0])
             for f in lyr:
                 src = _txt(_get(f, "SOURCE"))
                 out.append({"id": f.GetFID(), "created": _get(f, "CREATED"), "label": _get(f, "LABEL"),
                             "brgy": _get(f, "BRGY"), "source": src, "by": SOURCES.get(src, NOT_RECORDED),
-                            "undone": _txt(_get(f, "UNDONE"))})
+                            "undone": _txt(_get(f, "UNDONE")), "redone": _txt(_get(f, "REDONE"))})
     finally:
         lyr = ds = None
     return sorted(out, key=lambda r: r["id"], reverse=True)[:n]
@@ -435,7 +580,8 @@ def last(ws):
         return None
     r = rows[-1]
     return {"id": r["id"], "created": r["CREATED"], "label": r["LABEL"], "brgy": r["BRGY"],
-            "edited_since": bool(r["AFTER"]) and _sig(ws, r) != r["AFTER"]}
+            "edited_since": bool(r["AFTER"]) and _sig(ws, r) != r["AFTER"], "town": r["BRGY_KEY"] == TOWN,
+            "redoable": not _redo_why(r["BRGY_KEY"], _data(r))}
 
 
 def peek(ws):
@@ -445,27 +591,115 @@ def peek(ws):
     best = None
     try:
         if lyr is not None:
-            lyr.SetIgnoredFields(["DATA", "AFTER"])
+            lyr.SetIgnoredFields([k for k in ("DATA", "AFTER", "REDO") if lyr.GetLayerDefn().GetFieldIndex(k) >= 0])
             for f in lyr:
                 if _get(f, "UNDONE"):
                     continue
                 if best is None or f.GetFID() > best["id"]:
                     best = {"id": f.GetFID(), "created": f.GetField("CREATED"), "label": f.GetField("LABEL"),
-                            "brgy": f.GetField("BRGY")}
+                            "brgy": f.GetField("BRGY"), "town": f.GetField("BRGY_KEY") == TOWN}
     finally:
         lyr = ds = None
     return best
 
 
-def undo(ws, force=False, keep=True):
-    rows = _active(ws.gpkg)
-    if not rows:
-        raise ValueError("Nothing to undo: no command has changed this workspace yet")
-    r = rows[-1]
-    key, data = r["BRGY_KEY"], json.loads(r["DATA"])
-    if not force and r["AFTER"] and _sig(ws, r) != r["AFTER"]:
-        raise EditedSince(f"The precincts of {r['BRGY']} were edited after '{r['LABEL']}': undoing it also undoes "
-                          "those edits")
+def _redo_why(key, data):
+    """Why Redo cannot put a step back once it is undone ("" when it can). 1.5.0-beta2 redoes the steps of one
+    barangay that were not made for a comment (the PES's decision 3, 18 December 2026); quick._undo adds the steps
+    that made or removed locks."""
+    if key == TOWN:
+        return WHY_TOWN
+    if data.get("comment"):
+        return WHY_COMMENT
+    if data.get("lock_signatures"):
+        return WHY_LOCKS
+    return ""
+
+
+def _redo_json(r):
+    """An entry's Redo copy ({} when it has none); {"why": ...} for a step that cannot be redone."""
+    try:
+        copy = json.loads(r.get("REDO") or "{}")
+    except ValueError:
+        return {}
+    return copy if isinstance(copy, dict) else {}
+
+
+def _stage_rows(gpkg, key):
+    """The stage rows of barangay `key` (or the town), whole (their id and STAGE_FIELDS), oldest first."""
+    from . import locks
+    return sorted((r for r in locks._load(gpkg)[locks.STAGES] if _mine(key, r["BRGY_KEY"])),
+                  key=lambda r: r["id"] or 0)
+
+
+def full_signature(ws, key, vc_fids=(), place_fids=()):
+    """Redo's check, one hash: signature() (the precincts, the step's voting center and sitio / purok points, the
+    street blocks) and the barangay's POP rows and stage rows (territory checks), which signature() leaves out. A
+    stage row counts by what it says, not by its id: Redo of an earlier step writes its rows again with new ids, and
+    the steps after it on the line must still be redone."""
+    from . import locks
+    rows = [signature(ws, key, vc_fids, place_fids)]
+    rows += sorted(json.dumps(p, sort_keys=True, default=str) for p in _pop_rows(ws.gpkg, key))
+    rows += sorted(json.dumps({k: r[k] for k in locks.STAGE_FIELDS}, sort_keys=True)
+                   for r in _stage_rows(ws.gpkg, key))
+    return hashlib.sha1("\n".join(rows).encode(), usedforsecurity=False).hexdigest()
+
+
+def _redo_copy(ws, key, data, gone):
+    """What Undo of a step is about to replace, for Redo: the barangay's precincts (exact shapes) and POP rows, the
+    points of the voting centers the step moved, its street blocks, and the stage rows `gone` (whole, oldest first)."""
+    from . import locks
+    copy = {"state": "undoing", "precincts": [_saved_row(f) for f in _feats(ws, key)],
+            "pop": _pop_rows(ws.gpkg, key)}
+    if data.get("voting_centers"):               # with their fields: a placed one is added again
+        copy["voting_centers"] = [_point_row(ws, fid, attrs=True) for fid in _vc_fids(data)]
+    if data.get("places"):
+        copy["places"] = [_point_row(ws, fid, "places", attrs=True) for fid in _fids(data, "places")]
+    if "blocks" in data:
+        copy["blocks"] = B.rows(ws, key, exact=True)
+    want = set(gone)
+    copy["stages"] = [{k: r[k] for k in locks.STAGE_FIELDS} for r in _stage_rows(ws.gpkg, TOWN) if r["id"] in want]
+    return copy
+
+
+def _complete(copy, data):
+    """Does a Redo copy hold every part Redo writes?"""
+    need = ["precincts", "pop", "stages", "sig"]
+    need += [part for part in ("voting_centers", "places") if data.get(part)]
+    need += ["blocks"] if "blocks" in data else []
+    return all(k in copy for k in need)
+
+
+def _top(rows):
+    """The newest step that is done: Undo takes it next (None: none)."""
+    done = [r for r in rows if not r["UNDONE"]]
+    return done[-1] if done else None
+
+
+def _next_redo(rows, redo_of=_redo_json):
+    """(the step Redo puts back next, why it cannot: "" when it can), or (None, "") when there is nothing to redo. Redo
+    takes the oldest step undone since the newest step that is done and still on the line: with its Redo copy, or why
+    it cannot be redone. A step undone before a later change is off the line (end_redo cleared it), as is one undone
+    before Redo was there. `rows`: oldest first, with id and UNDONE; redo_of(row): its Redo copy."""
+    top = _top(rows)
+    for r in rows:
+        if not r["UNDONE"] or (top is not None and r["id"] <= top["id"]):
+            continue
+        copy = redo_of(r)
+        if copy.get("state") in ("undone", "redoing"):
+            return r, ""
+        if copy.get("why"):
+            return r, copy["why"]
+    return None, ""
+
+
+def _put_back(ws, key, copy, label, stages_out=(), stages_in=None, what="Undo"):
+    """Make barangay `key` (or the town) as `copy` has it: Undo with the copy saved before the step, Redo with the one
+    saved before its Undo. In this order, each part repeatable: the precincts (one save), the POP rows, the barangays'
+    order and the POP record (a whole-town copy), the stage rows (`stages_out` deleted, `stages_in` written again with
+    new ids, in their order), the totals, the voting center points, the sitio / purok points, the street blocks.
+    Returns the new stage ids."""
+    from . import locks
     lyr = ws.precincts
     if lyr.isModified() and not lyr.commitChanges(False):   # pending edits first, so the undo is one clean save
         raise RuntimeError(f"Saving failed: {lyr.commitErrors()}")
@@ -476,10 +710,10 @@ def undo(ws, force=False, keep=True):
     if guard is not None:
         lyr.featureAdded.disconnect(guard)
     try:
-        lyr.beginEditCommand(f"COMELEC Cagayan QGIS: undo {r['LABEL']}")
+        lyr.beginEditCommand(f"COMELEC Cagayan QGIS: {label}")
         for f in _feats(ws, key):
             lyr.deleteFeature(f.id())
-        for row in data["precincts"]:
+        for row in copy["precincts"]:
             nf = QgsFeature(lyr.fields())
             for k, v in row["attrs"].items():
                 if lyr.fields().indexOf(k) >= 0:
@@ -496,41 +730,187 @@ def undo(ws, force=False, keep=True):
         saved = lyr.commitChanges(not was_editing)   # left as it was: editing (the tool in use keeps working) or not
     if not saved:
         msg = "; ".join(lyr.commitErrors())
-        lyr.rollBack(not was_editing)
-        raise RuntimeError(f"Undo could not be saved: {msg}")
+        roll_back(lyr, not was_editing)
+        raise RuntimeError(f"{what} could not be saved: {msg}")
     lyr.reload()                                           # QGIS 4 + GDAL: make sure the save reaches the file
     pop = pop_table.load(ws.gpkg)
-    if pop or data["pop"]:
+    if pop or copy["pop"]:
         rows_ = [dict(p) for p in pop.rows.values()
-                 if not _mine(key, pop_table._key(p.get("BRGY_CODE"), p.get("BRGY")))] + data["pop"]
+                 if not _mine(key, pop_table._key(p.get("BRGY_CODE"), p.get("BRGY")))] + copy["pop"]
         rows_.sort(key=lambda p: (p.get("POP_ORDER") is None, p.get("POP_ORDER") or 0, p.get("PRC_NO") or ""))
         pop_table.store(ws.gpkg, rows_)
-    _restore_order(ws, data.get("barangay_order"))   # a whole-town copy: the barangays' order, as it was
-    if "pop_record" in data:   # Import POP, Renumber precincts: the POP record from before, with its POP (Low 7)
+    _restore_order(ws, copy.get("barangay_order"), what)   # a whole-town copy: the barangays' order, as it was
+    if "pop_record" in copy:   # Import POP, Renumber precincts: the POP record from before, with its POP (Low 7)
         try:   # provenance only, as every other write of the record (review5 Low 6)
             from . import pop_import
-            pop_import.put_back_record(ws.gpkg, data["pop_record"])
+            pop_import.put_back_record(ws.gpkg, copy["pop_record"])
         except Exception as exc:  # noqa: BLE001 - never fails an Undo: the totals are recounted, the step marked undone
-            log_warning(f"Undo: the POP's date and file name could not be put back: {exc}")
-    # the stage rows the command wrote; a command that failed part-way was never finished: every row since it began
-    gone = data.get("stages_added", [] if r["AFTER"] else _stages_since(ws, key, data))
-    if gone:
-        _delete_stages(ws.gpkg, _with_reviews(ws.gpkg, gone))
+            log_warning(f"{what}: the POP's date and file name could not be put back: {exc}")
+    if stages_out:
+        _delete_stages(ws.gpkg, stages_out)
+    added = []
+    if stages_in:
+        rows_ = [{k: r.get(k, "") for k in locks.STAGE_FIELDS} for r in stages_in]
+        locks.add_stage_rows(ws.gpkg, rows_)
+        added = [r["id"] for r in rows_]
     P.recompute_totals(ws, save=True)
-    _restore_points(ws, data.get("voting_centers"))
-    if "blocks" in data:                         # street blocks: back with their precincts
-        B.restore(ws, key, data["blocks"])
+    _restore_points(ws, copy.get("voting_centers"), what)
+    _restore_points(ws, copy.get("places"), what, "places")
+    if "blocks" in copy:                         # street blocks: back with their precincts
+        B.restore(ws, key, copy["blocks"])
     elif key == TOWN:                            # Renumber precincts taken back: the blocks follow the old numbers
         for k in B.barangays_using(ws):
             B.follow(ws, k)
-    if keep and data.get("comment"):   # the comment the change was made for, as it was (an approved proposal waits
-        # for approval again). Not when a failed command is put back (keep=False): its comment was never closed
-        C.put_back(ws, data["comment"]["id"], data["comment"].get("before"))
-    if keep:
-        _mark_undone(ws, r["id"])
-    else:
+    return added
+
+
+def undo(ws, force=False, keep=True, no_redo=""):
+    rows = _all(ws.gpkg)
+    r = _top(rows)
+    if r is None:
+        raise ValueError("Nothing to undo: no command has changed this workspace yet")
+    key, data = r["BRGY_KEY"], json.loads(r["DATA"])
+    nxt, _why = _next_redo(rows)
+    if keep and nxt is not None and _redo_json(nxt).get("state") == "redoing":
+        raise ValueError(f"Redo of '{nxt['LABEL']}' stopped part-way. Press Redo to finish it first")
+    if not force and r["AFTER"] and _sig(ws, r) != r["AFTER"]:
+        raise EditedSince(f"The precincts of {r['BRGY']} were edited after '{r['LABEL']}': undoing it also undoes "
+                          "those edits")
+    # the stage rows the command wrote; a command that failed part-way was never finished: every row since it began
+    gone = data.get("stages_added", [] if r["AFTER"] else _stages_since(ws, key, data))
+    gone = _with_reviews(ws.gpkg, gone) if gone else []
+    why = no_redo or _redo_why(key, data)
+    copy = None
+    if keep and not why:                         # Redo's copy of what this Undo replaces, written before anything else
+        copy = _redo_json(r)
+        if copy.get("state") != "undoing":       # an Undo that stopped part-way goes on with the copy it saved first
+            copy = _redo_copy(ws, key, data, gone)
+            _set_fields(ws.gpkg, r["id"], REDO=json.dumps(copy))
+    if not keep:                                 # a failed command: put back and forgotten (its caller says why)
+        with own_writes():
+            _put_back(ws, key, data, f"undo {r['LABEL']}", stages_out=gone)
         drop(ws, r["id"])
+        return r["LABEL"]
+    try:
+        with own_writes():
+            _put_back(ws, key, data, f"undo {r['LABEL']}", stages_out=gone)
+        if data.get("comment"):   # the comment the change was made for, as it was (an approved proposal waits for
+            # approval again). Not when a failed command is put back (keep=False): its comment was never closed
+            C.put_back(ws, data["comment"]["id"], data["comment"].get("before"))
+        if copy is not None:
+            copy.update(state="undone", sig=full_signature(ws, key, _vc_fids(data), _fids(data, "places")))
+        _mark_undone(ws, r["id"], copy, why)
+    except Exception as exc:
+        raise RuntimeError(f"Undo stopped part-way ({exc}). Press Undo again to finish it") from exc
     return r["LABEL"]
+
+
+def peek_redo(ws):
+    """What Redo would put back: {"id", "created", "label", "brgy", "ok", "why"} (ok False: it cannot, and why), or
+    None when there is nothing to redo. Quick: only that step's Redo copy is read (for the panel's Redo label)."""
+    ds, lyr = _open(ws.gpkg)
+    try:
+        if lyr is None or lyr.GetLayerDefn().GetFieldIndex("REDO") < 0:
+            return None
+        lyr.SetIgnoredFields(["DATA", "AFTER", "REDO"])
+        rows = sorted(({"id": f.GetFID(), "UNDONE": _txt(_get(f, "UNDONE"))} for f in lyr), key=lambda r: r["id"])
+        lyr.SetIgnoredFields([])
+        found = {}
+
+        def redo_of(row):
+            f = lyr.GetFeature(row["id"])
+            found.update(created=f.GetField("CREATED"), label=f.GetField("LABEL"), brgy=f.GetField("BRGY"))
+            return _redo_json({"REDO": f.GetField("REDO")})
+        r, why = _next_redo(rows, redo_of)
+    finally:
+        lyr = ds = None
+    if r is None:
+        return None
+    return {"id": r["id"], **found, "ok": not why, "why": why}
+
+
+def redo_changes(ws, sid):
+    """The numbers of the precincts Redo of entry `sid` would change: those it puts back other than they are now, and
+    those it removes (the final-precinct check, quick._plan_redo)."""
+    r = next((x for x in _all(ws.gpkg) if x["id"] == sid), None)
+    copy = _redo_json(r) if r is not None else {}
+    if "precincts" not in copy:
+        return []
+    then, now = {}, {}
+    for row in copy["precincts"]:
+        row = {k: v for k, v in row.items() if k in ("attrs", "wkt")}   # as _row gives it (the WKB is only for Redo)
+        then.setdefault(_txt(row["attrs"].get("PRC_NO")).upper(), []).append(
+            json.dumps(row, sort_keys=True, default=str))
+    for f in _feats(ws, r["BRGY_KEY"]):
+        now.setdefault(_txt(f["PRC_NO"]).upper(), []).append(json.dumps(_row(f), sort_keys=True, default=str))
+    return sorted(n for n in set(then) | set(now) if sorted(then.get(n, [])) != sorted(now.get(n, [])))
+
+
+def redo(ws):
+    """Put back the step Undo took back last (peek_redo says which): its barangay as it was just before that Undo. The
+    step is done again, and can be undone again. Returns its label. Before anything is written: EditedSince when the
+    barangay was changed since that Undo; ValueError when there is nothing to redo or the step cannot be redone."""
+    rows = _all(ws.gpkg)
+    r, why = _next_redo(rows)
+    if r is None:
+        raise ValueError("Nothing to redo")
+    if why:
+        raise ValueError(f"'{r['LABEL']}' cannot be redone yet: {why}")
+    top = _top(rows)
+    if top is not None and _redo_json(top).get("state") == "undoing":
+        raise ValueError(f"Undo of '{top['LABEL']}' stopped part-way. Press Undo to finish it first")
+    key, data, copy = r["BRGY_KEY"], _data(r), _redo_json(r)
+    if not data or not _complete(copy, data):
+        raise ValueError(f"'{r['LABEL']}' cannot be redone: its saved copy is not complete")
+    if copy["state"] != "redoing":               # a Redo that stopped part-way is finished without this check
+        if full_signature(ws, key, _vc_fids(data), _fids(data, "places")) != copy["sig"]:
+            raise EditedSince(f"{r['BRGY']} was changed after '{r['LABEL']}' was undone: redoing it would undo those "
+                              "changes. Nothing was changed")
+        copy.update(state="redoing", redo_mark=_last_stage(ws))   # every row written from here on has a higher id
+        _set_fields(ws.gpkg, r["id"], REDO=json.dumps(copy))
+    # the check rows a Redo that stopped part-way had written already (none when this Redo has just begun)
+    left = [x["id"] for x in _stage_rows(ws.gpkg, key) if (x["id"] or 0) > copy.get("redo_mark", 0)]
+    try:
+        with own_writes():
+            added = _put_back(ws, key, copy, f"redo {r['LABEL']}", stages_out=left, stages_in=copy["stages"],
+                              what="Redo")
+        data["stages_added"] = added
+        _set_fields(ws.gpkg, r["id"], UNDONE="", REDONE=_now(), REDO="", DATA=json.dumps(data), AFTER=_sig(ws, r))
+    except Exception as exc:
+        raise RuntimeError(f"Redo stopped part-way ({exc}). Press Redo again to finish it") from exc
+    return r["LABEL"]
+
+
+_ENDS = "UNDONE IS NOT NULL AND UNDONE <> '' AND REDO IS NOT NULL AND REDO <> ''"
+
+
+def end_redo(ws, new_stages=()):
+    """Something else was changed and saved (a new step; QGIS's own drawing; a restore point put back): nothing can be
+    redone any more. Each undone step loses its Redo copy and its saved copy. A step whose Redo stopped part-way counts
+    as done, as far as it got: it keeps its saved copy, so Undo can take it back, with the stage rows that Redo had
+    written (all since it began but `new_stages`, the new step's own). A step whose Undo stopped part-way is still
+    done: it keeps the copy its Undo goes on with. Only reads, unless there is something to end."""
+    gpkg = getattr(ws, "gpkg", None)
+    if not gpkg:
+        return
+    ds, lyr = _open(gpkg)
+    try:
+        defn = lyr.GetLayerDefn() if lyr is not None else None
+        if defn is None or defn.GetFieldIndex("REDO") < 0 or defn.GetFieldIndex("UNDONE") < 0:
+            return
+        lyr.SetAttributeFilter(_ENDS)
+        undone = [{"id": f.GetFID(), **{k: _get(f, k) for k in ("BRGY_KEY", "DATA", "REDO")}} for f in lyr]
+    finally:
+        lyr = ds = None
+    for r in undone:
+        copy = _redo_json(r)
+        if copy.get("state") == "redoing":
+            data = _data(r)
+            data["stages_added"] = [x["id"] for x in _stage_rows(gpkg, r["BRGY_KEY"])
+                                    if (x["id"] or 0) > copy.get("redo_mark", 0) and x["id"] not in new_stages]
+            _set_fields(gpkg, r["id"], UNDONE="", REDONE=_now(), REDO="", DATA=json.dumps(data))
+        else:
+            _set_fields(gpkg, r["id"], REDO="", DATA="", AFTER="")
 
 
 # ------------------------------------------------------------------------------------------ restore points (1.4.0)
@@ -897,6 +1277,10 @@ def restore(ws, path):
             ds.ExecuteSQL("DETACH DATABASE rp")
     finally:
         ds = None
+    try:
+        end_redo(ws)                             # the undone steps were of the map as it was: nothing to redo now
+    except Exception as exc:  # noqa: BLE001 - the map is back: never reported as "could not go back"
+        log_warning(f"Going back: Redo could not be ended: {exc}")
     for lyr in ws.layers.values():
         lyr.dataProvider().reloadData()
         lyr.reload()

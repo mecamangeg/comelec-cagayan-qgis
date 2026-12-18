@@ -42,7 +42,7 @@ from qgis.PyQt.QtCore import QByteArray
 
 from . import finetune as F
 from . import precincts as P
-from .compat import log_text
+from .compat import log_text, roll_back
 
 ROLE = TABLE = "blocks"
 TITLE = "Street blocks"
@@ -703,7 +703,7 @@ def _write(ws, label, delete=(), add=(), prc=None, geoms=None):
         raise
     if not lyr.commitChanges(not was):
         msg = "; ".join(lyr.commitErrors())
-        lyr.rollBack(not was)
+        roll_back(lyr, not was)
         raise RuntimeError(f"The street blocks could not be saved: {msg}")
     lyr.reload()                                           # QGIS 4 + GDAL: make sure the save reaches the file
 
@@ -773,6 +773,16 @@ def _tidy(g, line, corners, junctions):
     return out if out.isGeosValid() and not out.isEmpty() else g
 
 
+def _final_shapes(ws, lyr, skip):
+    """{fid: shape} of the precincts locked as final (the fids in `skip`, those being rebuilt, left out)."""
+    from . import locks       # here, not at the top: locks imports snapshots, which imports this module
+    final = locks.numbers(ws)
+    if not final:
+        return {}
+    return {f.id(): QgsGeometry(f.geometry()) for f in lyr.getFeatures()
+            if f.id() not in skip and f.hasGeometry() and _no(f["PRC_NO"]) in final}
+
+
 def rebuild(ws, brgy, only=None):
     """Each precinct of the barangay (or only those numbers) becomes its blocks joined together, written in ONE edit
     command of the precinct layer (the caller saves). A precinct without blocks keeps its shape. {number: parts}."""
@@ -817,9 +827,15 @@ def rebuild(ws, brgy, only=None):
         for fid, g in changes.items():
             lyr.changeGeometry(fid, g)
         # as topological editing does after a split: where a boundary between two precincts now meets the barangay
-        # line, the precinct next door (in the neighbouring barangay) gets that corner too
+        # line, the precinct next door (in the neighbouring barangay) gets that corner too. Not one locked as final: a
+        # final precinct is never changed (locks.py), and with a new corner 4 Check would call it changed by hand, a
+        # warning no Undo clears (Undo puts back this barangay only)
+        final = _final_shapes(ws, lyr, changes)
         for g in changes.values():
             lyr.addTopologicalPoints(g)
+        for fid, g in final.items():
+            if bytes(lyr.getFeature(fid).geometry().asWkb()) != bytes(g.asWkb()):
+                lyr.changeGeometry(fid, g)
         for fid in changes:
             ours[fid] = bytes(lyr.getFeature(fid).geometry().asWkb())
         lyr.endEditCommand()

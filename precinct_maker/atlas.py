@@ -68,19 +68,21 @@ F2_FIX = {"geometry": "Fix its shape in step 2 (4 Check › Show me where finds 
           "number": "Give it a correct number in step 2 (right-click › Change number...).",
           "duplicate": "Give one of them another number in step 2.",
           "inside_brgy": "Move its boundary inside the barangay in step 2.",
-          "overlap": "Remove the overlap in step 2 (Move boundary)."}
+          "overlap": "Remove the overlap in step 2 (Move boundary; in EO mode under More ▾)."}
 C1_RULES = {"gap", "contiguous", "sequence", "cluster", "locked_changed", "voters", "voting_center", "pop_vc", "number",
             "coverage_edge", "pop_values"}
-C1_FIX = {"gap": "Close the gap in step 2 (Move boundary), or leave it if it is land with no voters.",
+C1_FIX = {"gap": "Close the gap in step 2 (Move boundary; in EO mode under More ▾), or leave it if it is land with no "
+                 "voters.",
           "contiguous": "Check the separate pieces in step 2.",
           "sequence": "Use Renumber precincts in step 2 if the order should change.",
           "cluster": "Check the clustered precinct's voters in step 3.",
           "locked_changed": "Check the change in step 2; unlock the precinct first if it was meant.",
           "voters": "Consider a new spin-off or a split (step 2). The page prints as it is.",
-          "voting_center": "Add the voting center's point in step 2 (Points and lines › Add voting center).",
+          "voting_center": "Add or place the voting center's point: its icon at the top of the panel, or the small "
+                           "arrow beside it.",
           "pop_vc": "Correct the POP and import it again, or change the voting center (right-click the precinct).",
           "number": "Check the spin-off numbers in step 3.",
-          "coverage_edge": "Fix it with Move boundary in step 2.",
+          "coverage_edge": "Fix it with Move boundary in step 2 (in EO mode under More ▾).",
           "pop_values": "Press Import POP again (step 3): the POP's values come back."}
 
 

@@ -27,7 +27,7 @@ import os
 
 from qgis.core import Qgis, QgsApplication, QgsMessageLog
 
-from .compat import bar_text, log_text
+from .compat import bar_text, drop_redo, log_text
 
 LOG_TAG = "COMELEC Cagayan QGIS"
 EDIT_PREFIX = "COMELEC Cagayan QGIS"           # every edit command of the add-on starts with this (trusted)
@@ -317,6 +317,7 @@ def _undo(layer, stack, index, text, what, role, state):
         state["undoing"] = True
         try:
             stack.undo()
+            drop_redo(stack)    # nor can Redo put it back (QGIS's Ctrl+Shift+Z, the panel's Redo)
         finally:
             state["undoing"] = False
     except RuntimeError:          # the layer is gone

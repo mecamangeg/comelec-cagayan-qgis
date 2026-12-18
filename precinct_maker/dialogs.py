@@ -4,7 +4,7 @@ question before a DRAFT page; the atlas is ready)."""
 import os
 
 from qgis.gui import QgsFileWidget
-from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtCore import Qt, QTimer, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices
 from qgis.PyQt.QtGui import QFont
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -34,6 +34,53 @@ def where_text(finding):
         return ("Rows " if any(c in rows for c in ",-") else "Row ") + rows
     parts = [x for x in (finding.where.get("brgy"), finding.where.get("precinct")) if x]
     return ", ".join(parts) if parts else "Whole file"
+
+
+class FitTable(QTableWidget):
+    """A list in the panel that fits its width, however narrow the EO makes it: its words wrap, and its rows grow with
+    them (1.5.0-beta2: on a laptop's panel the lists cut the barangays' names and what was found). `fit` is called once
+    the list is filled, and by itself when its width changes."""
+    NARROW = 0             # px: a list narrower than this has other columns
+
+    def __init__(self, rows, columns, parent=None):
+        super().__init__(rows, columns, parent)
+        self.setWordWrap(True)
+        self._rows_timer = QTimer(self)           # the rows once more, after a column got another width: Qt narrows
+        self._rows_timer.setSingleShot(True)      # the last one a moment after the scroll bar came
+        self._rows_timer.setInterval(0)
+        self._rows_timer.timeout.connect(self.fit_rows)
+        self.horizontalHeader().sectionResized.connect(lambda *_: self._rows_timer.start())
+
+    def narrow(self):
+        """By the list's own width, scroll bar included: by the room inside it, other columns could bring the scroll
+        bar or take it away, and so change the columns back, for ever."""
+        return self.width() < self.NARROW
+
+    def heading(self, col, words, narrow):
+        """The heading of a column whose cells are short: on a narrow list on two lines (`narrow`), so that its room goes
+        to the other columns. A screen reader says it whole."""
+        item = self.horizontalHeaderItem(col)
+        item.setText(narrow if self.narrow() else words)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, words)
+
+    def share(self, most):
+        """most: {column: the most of the width it takes}. Each gets what its words need, up to that; the column that
+        stretches gets the rest."""
+        head, width = self.horizontalHeader(), self.viewport().width()
+        for col, part in most.items():
+            need = max(self.sizeHintForColumn(col), head.sectionSizeHint(col)) + 1
+            self.setColumnWidth(col, min(need, int(width * part)))
+
+    def fit(self):
+        self.fit_rows()
+
+    def fit_rows(self):
+        self.resizeRowsToContents()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.fit()
 
 
 class FindingsTable(QTableWidget):

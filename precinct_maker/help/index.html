@@ -27,6 +27,7 @@ code { background-color: #f1f1f1; }
 <a href="#overview">What COMELEC Cagayan QGIS does</a> &middot;
 <a href="#eo-mode">EO mode and full mode</a> &middot;
 <a href="#eo-steps">The EO's seven steps</a> &middot;
+<a href="#tools">The tools: the icons at the top</a> &middot;
 <a href="#returns">Receive a returned map (provincial office)</a> &middot;
 <a href="#setup">1 Setup</a> &middot;
 <a href="#draw">2 Draw</a> &middot;
@@ -98,8 +99,12 @@ the provincial office and to EBAD. When the office on a key names EBAD, a barang
 <h2>The EO's seven steps (EO mode)</h2>
 <p>In EO mode the panel opens on a <b>status card</b>: your town, the kit's ID, the POP in use and its date, how many
 territories are checked and how many are left, and what is waiting for you. Press <b>Next step</b> to open the step
-that needs you now. Each step has <b>&#9664; Back</b> and <b>Next &#9654;</b>; <b>Status</b> goes back to the
-card.</p>
+that needs you now.</p>
+<p>Each step has one row of its own. The arrows on both sides of its title go to the step before and the step after. The
+<b>(i)</b> <img src="qrc:/images/themes/default/mActionPropertiesWidget.svg" width="16" height="16"> goes back to the
+status card, and the <b>eye</b> <img src="../icons/clean_view.svg" width="16" height="16"> is <a
+href="#clean-view">Clean view</a>. Under the row, click <b>About this step</b> to read what the step is for; click it
+again to fold it away.</p>
 <table>
 <tr><th>Step</th><th>What you do</th></tr>
 <tr><td>1 Open my kit</td><td>Press <b>Open my kit...</b> and choose your town's map file
@@ -116,11 +121,13 @@ kit, or a check that no longer holds. <b>Show on the map</b> draws the kit's out
 blue. For a new precinct, press <b>From one precinct...</b> (it is cut out of one precinct, sized by voters, along the
 streets) or <b>From several precincts...</b>. For a dropped precinct, press <b>Give its land to one precinct...</b>
 (no voters move). Then press <b>Territory checked...</b>.</td></tr>
-<tr><td>4 Adjust boundaries</td><td>Choose a barangay. Move boundaries (the neighbour follows: no gap, no overlap),
-give land, write each territory description, place voting centers and add sitios or puroks.
-<b>Territory checked (click a precinct)...</b> records that a territory is right, and why: it matches the records,
-it was adjusted, it is provisional, or it is referred to the province. <b>Place a voting center...</b> puts a POP
-voting center that has no point yet on the map.</td></tr>
+<tr><td>4 Adjust boundaries</td><td>Choose a barangay, then work with <a href="#tools">the icons at the top</a>.
+Move boundaries with <a href="#adjust">Adjust boundary</a> (drag a precinct's points; the neighbour follows: no gap, no
+overlap) or <b>Give land</b>. Write each territory description (<b>Edit attributes</b>), move voting centers to their
+buildings, and add sitios or puroks. <b>Territory checked</b> records that a territory is right, and why: it matches
+the records, it was adjusted, it is provisional, or it is referred to the province. <b>Voting centers to place</b>
+lists the POP's voting centers with no point on the map yet: click it open, then press <b>Place a voting
+center...</b> under the list.</td></tr>
 <tr><td>5 Check</td><td>Run the checks: gaps, overlaps, precincts outside their barangay, missing descriptions, and
 the map against the POP. Over 200 voters is a warning only.</td></tr>
 <tr><td>6 Make the atlas</td><td>As in <a href="#maps">5 Maps</a>. Every page prints the date of the POP it was made
@@ -134,6 +141,62 @@ the kit. Send that ZIP to the provincial office. <b>Open the kit folder</b> show
 <code>&lt;Town&gt;_reply_&lt;date&gt;.csv</code>. For each barangay it says <i>accepted</i>, <i>sent back</i> with
 the reason, or not decided yet. Fix each barangay that was sent back, mark its territories checked again, and press
 Send back once more. If you change a barangay after it was accepted, the office decides on it again.</p>
+
+<a name="tools"></a>
+<h2>The tools: the icons at the top of the panel</h2>
+<p>The tools you use most are icons at the top of the panel. They are in the same place in every step, in EO mode and in
+full mode. Rest the mouse on an icon: a hint says its name and what it does. Click it, and the green line under the
+icons says what to do next.</p>
+<table>
+<tr><th></th><th>Tool</th><th>What it does</th></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionPan.svg" width="22" height="22"></td><td><b>Hand</b><br>(key:
+<b>H</b>)</td><td>Moves the map: drag it. It changes nothing.</td></tr>
+<tr><td><img src="../icons/adjust_boundary.svg" width="22" height="22"></td><td><b>Adjust boundary</b></td>
+<td>Pick a precinct and drag the points of its boundary; the neighbours follow. See <a href="#adjust">Adjust
+boundary</a>.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionReshape.svg" width="22" height="22"></td><td><b>Give
+land</b></td><td>Click around a piece of land, right-click to finish, then click the precinct that receives
+it.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionMergeFeatures.svg" width="22" height="22"></td><td><b>Merge
+selected</b><br>(full mode)</td><td>Joins the precincts you selected into one.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mIconFieldInteger.svg" width="22" height="22"></td><td><b>Change
+number</b><br>(full mode)</td><td>Click a precinct, then choose another POP number of its barangay.</td></tr>
+<tr><td><img src="../icons/voting_center.svg" width="22" height="22"></td><td><b>Voting center</b></td><td>In EO mode:
+press a voting center's point and drag it to its building. In full mode: click where a new one stands. The small arrow
+&#9662; beside the icon has <b>Place a voting center...</b>, for one of the POP that has no point on the map
+yet.</td></tr>
+<tr><td><img src="../icons/sitio_purok.svg" width="22" height="22"></td><td><b>Add sitio / purok</b></td><td>Click where
+it is, then type its name.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mIconSuccess.svg" width="22" height="22"></td><td><b>Territory
+checked</b><br>(EO mode)</td><td>Click a precinct whose territory is right, then say why.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionEditTable.svg" width="22" height="22"></td><td><b>Edit
+attributes</b></td><td>Click a precinct to open its form. In EO mode you write its territory description there; the rest
+comes from the POP and cannot be typed.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mMessageLog.svg" width="22" height="22"></td><td><b>Comment for the
+AI</b><br>(full mode)</td><td>Click a place and write what should change.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionUndo.svg" width="22" height="22"></td><td><b>Undo</b></td><td>Takes
+back the newest change. Its hint says which one.</td></tr>
+<tr><td><img src="qrc:/images/themes/default/mActionRedo.svg" width="22" height="22"></td><td><b>Redo</b></td><td>Puts
+back what Undo took back.</td></tr>
+<tr><td></td><td><b>More &#9662;</b></td><td>The other actions (see <a href="#more">More</a>), <b>History</b>, and
+<b>Show names under the icons</b>, for anyone who prefers words.</td></tr>
+</table>
+<ul>
+<li><b>There is no Save icon: each change saves itself.</b> In EO mode every icon's change is saved at once, as one step
+for Undo. In full mode, voting centers and sitios that you add or move and the Edit attributes form wait for you, as
+QGIS's own drawing tools do: a yellow line under the icons then says <i>Unsaved changes</i>, with <b>Save</b> and
+<b>Discard</b>.</li>
+<li><b>H for the hand.</b> Press <b>H</b> on the keyboard to move the map, and <b>H</b> again to go back to your tool,
+with the same precinct or the land you had drawn so far. The green line names the tool you go back to, with a
+<b>Back</b> button that does the same. You can also hold the Space bar while you move the mouse.</li>
+<li><b>The green line.</b> It says which tool is on and what a click does, for example <i>Now: Adjust boundary of 0213A.
+Drag a point...</i> The icon of that tool is marked. Press <b>Stop</b> there, or Esc, to leave the tool.</li>
+</ul>
+<a name="clean-view"></a>
+<p><b>Clean view.</b> Press the eye <img src="../icons/clean_view.svg" width="16" height="16"> (in EO mode beside the
+step's title, in full mode beside the tabs) to hide the words of the panel: the line under the title, About this step,
+the help links and the tips. The icons, the green line, the warnings and the lists stay. Press the eye again to show the
+words. The panel remembers your choice on this computer.</p>
 
 <a name="returns"></a>
 <h2>Receive a returned map (provincial office, full mode)</h2>
@@ -214,13 +277,15 @@ styles and forms are stored inside it, so it opens styled even without COMELEC C
 
 <a name="draw"></a>
 <h2>Step 2 &mdash; Draw the precincts</h2>
-<p><b>The groups of step 2</b>, from the top: <b>Barangay</b>, <b>Precincts</b>, <b>Fine-tune</b>, <b>Points and
-lines</b>, <b>Basemap</b>. <b>Undo</b>, <b>Save edits</b> and <b>History</b> stay above them.</p>
+<p>The tools you use most are <a href="#tools">the icons at the top of the panel</a>. <b>The groups of step 2</b>, from
+the top: <b>Where to start</b>, <b>Barangay</b>, <b>Precincts</b>, <b>Fine-tune</b>, <b>Points and lines</b>,
+<b>Basemap</b>. In EO mode this page is step 4, with <b>Barangay</b> and <b>Basemap</b> only: every other tool an EO
+needs is an icon.</p>
 <ul>
 <li>Click a group's title (or the small arrow beside it) to fold it away or open it again. The panel remembers each
 group as you left it, on this computer.</li>
-<li>Once the workspace has precincts, <b>Points and lines</b> and <b>Basemap</b> start folded. Open them when you need
-them; they then stay open until you fold them again.</li>
+<li>Once the workspace has precincts, <b>Where to start</b>, <b>Points and lines</b> and <b>Basemap</b> start folded.
+Open them when you need them; they then stay open until you fold them again.</li>
 </ul>
 <h3>The start-and-split method (recommended)</h3>
 <ol>
@@ -235,19 +300,67 @@ If the line slips back across the boundary near its start or end, QGIS cuts off 
 under 1 m wide). A sliver is not a precinct: it is joined back to the precinct it was cut from, it takes no number,
 and the message bar says so. Selecting the precinct first (step 2, or the list under the barangay) keeps the cut to
 that precinct.</li>
-<li>Repeat until every piece is one <b>mother/original precinct</b>. Press <b>Save edits</b>.</li>
+<li>Repeat until every piece is one <b>mother/original precinct</b>. Press <b>Save</b> on the yellow <i>Unsaved
+changes</i> line under the icons.</li>
 </ol>
 <div class="tip"><b>Why split?</b> Because every precinct is cut from the barangay itself, the precincts fill it exactly:
 no gaps, no overlaps, nothing crossing into the next barangay. Snapping is on, and so is topological editing.
-When you move a boundary point with <b>Move boundary</b>, the neighbouring precinct moves with it.</div>
+When you move a boundary with <b>Adjust boundary</b> or <b>Move boundary</b>, the neighbouring precinct moves with
+it.</div>
 <div class="warn"><b>Spin-off precincts are not drawn.</b> A spin-off (daughter) precinct such as 0001B holds the
 <i>additional voters residing within the territory of the original precinct</i> (RA 8189 s.6). It shares its
 mother's territory. Draw only 0001A, and list 0001B, 0001C ... under <i>Spin-off precincts</i>
 (the POP import does this for you).</div>
+<h3 id="adjust">Adjust boundary: anchor points and bend points</h3>
+<p>To change where a precinct's boundary runs, press <b>Adjust boundary</b>
+<img src="../icons/adjust_boundary.svg" width="16" height="16"> at the top of the panel, or right-click the precinct and
+choose <b>Adjust its boundary</b>. Choose the precinct in the list under the barangay, or click it on the map. Its
+boundary is outlined in blue and shows its points, and the green line under the icons names it, for example <i>Now:
+Adjust boundary of 0213A</i>. Click another precinct, away from the points, to adjust that one instead.</p>
+<table>
+<tr><th>Point</th><th>Looks like</th><th>What you can do with it</th></tr>
+<tr><td><b>Anchor point</b></td><td>a blue square</td><td>The main points: where three precincts meet, where a
+boundary meets the barangay line, and the points the add-on keeps so that the precinct stays a shape. Drag it to move
+it; it is never removed. Every precinct keeps at least 3 anchor points, so it can never flatten into a line. An anchor
+point on the barangay line slides along that line.</td></tr>
+<tr><td><b>Bend point</b></td><td>a white dot with a blue ring</td><td>An extra point for bending a side. Click a side
+to add one, then drag it. To remove it, right-click it and choose <b>Remove point</b>, or rest the mouse on it and
+press Delete: the side then runs straight between the points on either side of it.</td></tr>
+<tr><td>A grey point</td><td>grey</td><td>It touches a precinct locked as final, so it does not move. Unlock that
+precinct first (see <a href="#final">Lock a precinct as final</a>).</td></tr>
+</table>
+<ol>
+<li>Rest the mouse on a point: the label by the cursor says what kind of point it is. Press and drag it. The new lines
+follow the mouse.</li>
+<li>Hold still for a moment. The land the precinct gains turns green and the land it gives turns red, every other
+precinct that changes is outlined in orange, and the label says how much, for example <i>+1.7 ha from
+0218A</i>.</li>
+<li>Release. The change is done and saved at once, as one step, and the message says what changed, with an
+<b>Undo</b> button. The neighbouring precincts follow: no gap, no overlap. The territory descriptions of the
+precincts that changed are written again, and the checks run.</li>
+</ol>
+<ul>
+<li><b>A big change asks first.</b> When a voting center or a sitio would change precinct, or a precinct would gain or
+lose more than a quarter of its land, a window shows the change and asks <b>Keep</b> or <b>Undo</b>. Undo puts the
+point back; nothing changes.</li>
+<li><b>Esc</b> during a drag puts the point back. Esc again, or <b>Stop</b>, ends the tool.</li>
+<li><b>A change that can't be done</b> springs back. The spot is marked on the map for a few seconds, and one sentence
+says why, for example <i>This would leave land with no precinct</i>. Try a shorter move, or add a bend point
+first.</li>
+<li>Points stop at the barangay line: a precinct never takes land from another barangay.</li>
+<li>A new line follows a road where one fits; otherwise it runs straight.</li>
+<li>In a barangay with <a href="#blocks">street blocks</a>, land moves in whole blocks.</li>
+<li><b>Undo</b> takes back one change at a time, and <b>Redo</b> puts it back. Press <b>H</b> to move the map between
+two drags, and <b>H</b> again to go on with the same precinct.</li>
+</ul>
+<p><b>Move boundary</b>, QGIS's own tool, is for small fixes, such as a <a href="#hairline">hairline gap</a>. In EO
+mode it is under <b>More &#9662;</b> as <b>Move boundary (small fixes)</b>; in full mode it is in <i>Precincts</i>. It
+does not save by itself: press <b>Save</b> on the yellow line when you are done.</p>
 <h3>Describe each territory</h3>
 <p>Press <b>Edit attributes</b> and click a precinct. Fill in <b>Territory</b> with the streets, street blocks, sitios or
 puroks it covers. The law defines a precinct map in exactly these terms (RA 8189 s.3), and the text is printed
-on the precinct maps. Choose the <b>Voting center</b> from the list: it has every voting center of your
+on the precinct maps. In EO mode that is all there is to type: press <b>OK</b> and it is saved. In full mode, also
+choose the <b>Voting center</b> from the list: it has every voting center of your
 city/municipality (or district), each with the barangay where it stands, your barangay's first. Type any part of the
 name to find it, for example <i>norte high</i>. A school that stands in another barangay is fine: 4 Check only notes
 it. If you choose a voting center that the POP does not give the precinct, the form warns <b>THE MAP AND THE POP
@@ -266,50 +379,51 @@ from a button, a typed command, the comment window or an AI proposal you approve
 because Undo puts them back. A precinct locked as final is left alone by all of them (see
 <a href="#final">Lock a precinct as final</a>).</p>
 
-<p><b>One Undo.</b> The <b>Undo</b> button sits at the top of the Draw tab, next to <b>Save edits</b>. It always
-undoes the most recent change, whatever made it, and its label says which one, for example <i>Undo: merge 0214A into
-0215A</i> or <i>Undo: split of a precinct</i>. When there is nothing to undo it reads <i>Nothing to undo</i>. Press it
-again to go one more step back.</p>
+<p><b>One Undo, and Redo.</b> <b>Undo</b> and <b>Redo</b> are the last two icons at the top of the panel. Undo always
+takes back the most recent change, whatever made it, and its hint says which one, for example <i>Undo: merge 0214A into
+0215A</i> or <i>Undo: split of a precinct</i>. Press it again to go one more step back. Redo puts back what Undo took
+back, one step at a time. Each is grey when there is nothing for it to do.</p>
 <ul>
-<li>If you are drawing and have not saved yet (a split, a precinct drawn by hand, a moved boundary, a new point or
-road), Undo first takes back your newest drawing step.</li>
-<li>Otherwise it undoes the last fine-tune action: a button, a typed command, an approved proposal, or a change the
-AI made. This works even after you close and reopen QGIS.</li>
-<li>A saved change is undone only after one question with <b>Undo</b> and <b>Cancel</b>. If you changed the same
-barangay by hand and saved <i>after</i> that action, the question also says so, for example: <i>Your changes to Linao
-East after 'merge 0214A into 0215A' will also be undone.</i></li>
-<li>Ctrl+Z on the map still works while you draw, as in plain QGIS.</li>
-<li>The green message after a fine-tune action has its own <b>Undo</b> button for a few seconds. It is the same Undo
-(the same question first), and it works only while that change is still the newest; after another change it turns
-grey.</li>
+<li>If you are drawing with QGIS's own tools and have not saved yet (a split, a precinct drawn by hand, a moved
+boundary, a road), Undo first takes back your newest drawing step.</li>
+<li>Otherwise it takes back the last saved change: an icon's, a typed command's, an approved proposal's, or one the AI
+made. Undo and Redo work even after you close and reopen QGIS.</li>
+<li><b>A new change ends Redo.</b> What Undo had taken back can then no longer be put back.</li>
+<li>Undo does it at once and says what it did. It asks first, with <b>Undo</b> and <b>Cancel</b>, only when Redo cannot
+put the change back: a step for the whole town (Import POP, Renumber precincts), a change made for a comment to the AI,
+or one that locked a precinct as final. It also asks when you changed the same barangay by hand and saved <i>after</i>
+that change, for example: <i>Your changes to Linao East after 'merge 0214A into 0215A' will also be undone.</i></li>
+<li>Ctrl+Z and Ctrl+Shift+Z on the map still work while you draw, as in plain QGIS.</li>
+<li>The green message after a change has its own <b>Undo</b> button for a few seconds. It is the same Undo, and it works
+only while that change is still the newest; after another change it turns grey.</li>
 </ul>
 
-<p><b>History: what was changed, and by whom.</b> Press <b>History</b>, beside Save edits (it is also in
-<b>More &#9662;</b>). A window lists the last 30
-changes, newest first: the time, the barangay, what was done (for example <i>Merge 0214A into 0215A</i>) and who or
-what did it: <i>Button</i>, <i>Typed command</i>, <i>Right-click menu</i>, <i>Approved AI proposal</i> or <i>AI</i>.
-Undone changes stay in the list, greyed, with the time they were undone. Its Undo button is the same as the one in
-the panel. Drawing that you saved with <b>Save edits</b> (a split, a precinct drawn by hand, a moved boundary) is not
-listed. Changes made before this version show <i>Not recorded</i> under "By". The window can stay open beside the map:
+<p><b>History: what was changed, and by whom.</b> Press <b>More &#9662;</b> &rsaquo; <b>History</b>. A window lists the
+last 30 changes, newest first: the time, the barangay, what was done (for example <i>Merge 0214A into 0215A</i>) and who
+or what did it: <i>Button</i> (an icon or a button of the panel), <i>Typed command</i>, <i>Right-click menu</i>,
+<i>Approved AI proposal</i> or <i>AI</i>. Undone changes stay in the list, greyed, with the time they were undone; a
+change that Redo put back says when. Its Undo button is the same as the one in the panel. Drawing that you saved with
+<b>Save</b> on the yellow line (a split, a precinct drawn by hand, a moved boundary) is not listed. Changes made before this version show <i>Not recorded</i> under "By". The window can stay open beside the map:
 it follows every change.</p>
 
-<p><b>When to press Save edits.</b> Only after drawing or typing changes yourself: <b>3. Split it</b>, <b>Draw by
-hand</b>, <b>Move boundary</b>, <b>Edit attributes</b>, and the voting centers, sitios and roads. While such changes are
-not saved, a yellow line shows under Undo, for example <i>Unsaved changes to the precincts: not in the workspace file
-yet</i>, with a <b>Save</b> and a <b>Discard</b> button (Discard asks first). The fine-tune actions below never need
-Save edits.</p>
+<p><b>When to press Save.</b> Only when the yellow line shows under the icons, for example <i>Unsaved changes to the
+precincts: not in the workspace file yet</i>. It has a <b>Save</b> and a <b>Discard</b> button (Discard asks first), and
+it is gone when everything is saved. It shows after QGIS's own drawing tools: <b>3. Split it</b>, <b>Draw by hand</b>,
+<b>Move boundary</b> and <b>Trace road / street</b>; in full mode also after the Edit attributes form, and after voting
+centers and sitios that you add or move. Every other change saves itself.</p>
 
-<p><b>Which tool is on.</b> While a map tool of the panel is on (select, split, draw by hand, move boundary, give
-land, edit attributes, comment for the AI ...), a green line under Undo says what a click does, for example <i>Now:
-Split a precinct. Click from outside the precinct, across it, to outside; right-click to finish.</i> A short hint
+<p><b>Which tool is on.</b> While a map tool of the panel is on (select, split, draw by hand, adjust boundary, move
+boundary, give land, edit attributes, comment for the AI ...), the green line under the icons says what a click does, for
+example <i>Now: Split a precinct. Click from outside the precinct, across it, to outside; right-click to finish.</i> A short hint
 follows the cursor on the map. Press <b>Stop</b> (or Esc) to leave the tool; the map goes back to moving around.</p>
 
-<p><b>The Fine-tune buttons.</b> Under the command box are five buttons, <b>Give land</b>, <b>Change number</b>,
-<b>Merge selected</b>, <b>Comment for the AI</b> and <b>Review AI proposals</b>, and <b>More &#9662;</b> for the
-others. <b>Move boundary</b> is in <i>Precincts</i>, above.</p>
+<p><b>The tools, one by one.</b> All of them are icons at the top, except Move boundary and Review AI proposals.</p>
 <ul>
-<li><b>Move boundary</b> (in <i>Precincts</i>, above): drag a shared corner or line; both precincts follow. This is the
-manual's "Modify points". It is a drawing tool: press <b>Save edits</b> when you are done.</li>
+<li><b>Adjust boundary</b>: drag a precinct's anchor points and bend points; see <a href="#adjust">Adjust
+boundary</a>.</li>
+<li><b>Move boundary</b> (in <i>Precincts</i>; in EO mode <b>More &#9662;</b> &rsaquo; <b>Move boundary (small
+fixes)</b>): drag a shared corner or line; both precincts follow. This is the manual's "Modify points". It is a
+drawing tool: press <b>Save</b> on the yellow line when you are done.</li>
 <li><b>Give land</b>: click point by point around the land to move (clicks snap to roads and
 boundaries); right-click to finish; then click the precinct that receives it. It takes the land only from the other
 precincts of the same barangay, so there is never a gap or an overlap.</li>
@@ -322,11 +436,13 @@ and press <b>Merge</b> (or <b>Cancel</b>). The merged-away numbers stay with the
 next precinct you split off takes the lowest of them back, and <b>Change number</b> lists them as free. They bring no
 POP voters (those are counted in the precinct that took them in). To bring back a merged precinct exactly as it was
 (land, number and voters), use <b>Undo</b> instead.</li>
-<li><b>Comment for the AI</b> and <b>Review AI proposals</b>: see below. <b>Review AI proposals</b> says how many
-proposals wait, for example <i>Review AI proposals (2)</i>, and turns amber and bold when any do. It changes as soon
+<li><b>Comment for the AI</b> and <b>Review AI proposals</b> (in <i>Fine-tune</i>, under the command box): see below.
+<b>Review AI proposals</b> says how many proposals wait, for example <i>Review AI proposals (2)</i>, and turns amber and bold when any do. It changes as soon
 as the AI proposes something.</li>
 </ul>
-<p><b>More &#9662;</b> opens a list with the other actions:</p>
+<a name="more"></a>
+<p><b>More &#9662;</b>, at the end of the icons, opens a list with the other actions. In EO mode it has Move boundary
+(small fixes), Describe territories, Checked on the ground, History and the names; in full mode:</p>
 <ul>
 <li><b>Drag a boundary</b> (a barangay with street blocks): hover the line between two precincts, press, drag into
 the neighbour, release. See <a href="#drag">Drag a boundary</a>, below.</li>
@@ -336,9 +452,10 @@ from the roads around it. Read and correct it in Edit attributes. Final precinct
 checked</b>; its remarks record the date and your note. Tick <b>Also lock it as final</b> to lock it in the same step
 (one Undo takes both back).</li>
 <li><b>Lock as final</b> and <b>Unlock...</b>: see <a href="#final">Lock a precinct as final</a>, below.</li>
-<li><b>History</b>: the same window as History beside Undo.</li>
+<li><b>History</b>: the last changes, see above.</li>
 <li><b>Send all open comments to the AI</b> and <b>AI companion settings...</b> (PES office computer): see
 <a href="#ai-companion">The AI companion</a>.</li>
+<li><b>Show names under the icons</b>: a word under every icon at the top, remembered on this computer.</li>
 </ul>
 
 <a name="final"></a>
@@ -428,7 +545,7 @@ Undo reverses it.</td></tr>
 <td>Unlocks a final precinct so it can be changed again. Say why after the number: the reason is kept with the
 date.</td></tr>
 <tr><td>undo</td><td><code>undo</code></td>
-<td>The same as the <b>Undo</b> button: an unsaved drawing step first, otherwise the last command (asked first).</td></tr>
+<td>The same as the <b>Undo</b> icon: an unsaved drawing step first, otherwise the last saved change.</td></tr>
 </table>
 <ul>
 <li><b>Numbers</b> can be typed as 214A, 0214A, 214 or <i>precinct 214</i>. A spin-off number such as 0214B means its
@@ -530,7 +647,9 @@ are the thin grey lines inside the precincts.</li>
 <li><b>Give land</b> moves each block whose middle is inside the area you draw.</li>
 <li><b>Merge</b> and <b>Change number</b> work as before; the blocks follow.</li>
 <li><b>Split it</b> still works: the blocks your line crosses are cut along it once you save.</li>
-<li><b>Move boundary</b> explains instead: shapes come from the blocks, so move blocks (Give land, or
+<li><b>Adjust boundary</b> moves whole blocks: each block goes to the precinct whose new shape holds its
+middle.</li>
+<li><b>Move boundary</b> explains instead: shapes come from the blocks, so move blocks (Give land, Adjust boundary, or
 <a href="#drag">Drag a boundary</a>), or turn street blocks off first.</li>
 </ul>
 <p><b>Turn off</b> keeps the precincts as they are now and removes the blocks. <b>Undo</b> reverses every one of these
@@ -542,8 +661,8 @@ steps, blocks and precincts together.</p>
 <p>In a barangay that uses street blocks, you can move the line between two precincts by dragging it with the
 mouse.</p>
 <ol>
-<li>Fine-tune: <b>More &#9662;</b> &rsaquo; <b>Drag a boundary</b>. Or right-click the line between two precincts
-&rsaquo; <b>Drag this boundary</b>. The line at the top of step 2 says <b>Now: Drag a boundary</b>, with
+<li><b>More &#9662;</b> &rsaquo; <b>Drag a boundary</b>. Or right-click the line between two precincts
+&rsaquo; <b>Drag this boundary</b>. The green line under the icons says <b>Now: Drag a boundary</b>, with
 <b>Stop</b>.</li>
 <li><b>Hover</b> the line between two precincts. Where exactly two precincts of the barangay meet, the cursor becomes
 a two-way arrow and a small mark shows the spot. On the barangay's own boundary, inside a precinct, or at a corner
@@ -569,14 +688,24 @@ there says, in the message bar, how to unlock it (right-click the precinct &rsaq
 <li>Blocks of a third precinct are not taken: dragging moves blocks only between the two precincts of the line you
 pressed on.</li>
 </ul>
-<p>The first time the tool is on, a tip under the Fine-tune buttons says it in three steps: <i>hover a boundary
+<p>The first time the tool is on, a tip in <i>Fine-tune</i> says it in three steps: <i>hover a boundary
 &middot; press and drag &middot; release</i>. It goes away after the first drag, or with <b>Got it</b>.</p>
 
 <h3>Voting centers, sitios and roads</h3>
-<p><b>Add voting center</b>: click on the school or hall building in the satellite image. Barangay, city and province
-are filled in automatically. Choose its <b>Nature</b> (public school, barangay hall ...) and the map uses the
-manual's icon for it. Add sitio/purok points and trace boundary streets with <b>Trace road / street</b>;
-both appear on the printed maps.</p>
+<p><b>Voting center</b> <img src="../icons/voting_center.svg" width="16" height="16">:</p>
+<ul>
+<li><b>To move one</b> in EO mode, press the icon, then press the voting center's point, drag it to its building and
+release. In full mode, choose the icon's small arrow &#9662; &rsaquo; <b>Move a voting center</b>, click the point, then
+click its building.</li>
+<li><b>To place one of the POP</b> that has no point on the map yet, press the small arrow &#9662; &rsaquo; <b>Place a
+voting center...</b>, choose it, then click where it stands.</li>
+<li><b>To add a new one</b> (full mode: the icon), click on the school or hall building in the satellite image.
+Barangay, city and province are filled in automatically. Choose its <b>Nature</b> (public school, barangay hall ...) and
+the map uses the manual's icon for it.</li>
+</ul>
+<p><b>Add sitio / purok</b> <img src="../icons/sitio_purok.svg" width="16" height="16">: click where it is, then type its
+name. The tool stays on for the next one. <b>Trace road / street</b> (full mode, in <i>Points and lines</i>) draws a
+boundary street. Sitios, puroks and streets appear on the printed maps.</p>
 
 <a name="voters"></a>
 <h2>Step 3 &mdash; Voters and numbering</h2>
@@ -737,10 +866,10 @@ precincts and cluster join that precinct, and no land moves. If its land is now 
 merging it (<b>Draw by hand</b>, in <i>Precincts</i>): a precinct drawn there takes a POP number of its barangay
 that no precinct has, with its POP values. <b>Give area</b> cannot fill a gap. One <b>Undo</b> reverses it.</li>
 <li>Then the POP kept in the workspace follows the new numbers, so the map and the POP still match. Numbers merged
-away earlier leave the POP. Both are saved at once, and one <b>Undo</b> (top of step 2) puts back the old numbers and
+away earlier leave the POP. Both are saved at once, and one <b>Undo</b> puts back the old numbers and
 the POP together. History lists it as <i>renumber precincts (Res. 24-0354)</i> for all barangays.</li>
-<li><b>Without a POP</b>, the new numbers are unsaved changes, as before: review them, then press <b>Save edits</b>,
-or Undo them step by step.</li>
+<li><b>Without a POP</b>, the new numbers are unsaved changes: review them, then press <b>Save</b> on the yellow line
+under the icons, or Undo them step by step.</li>
 <li>Territory descriptions that name another precinct's number are not updated by Renumber precincts. Read them
 afterwards, or write them again with <b>Describe territories</b>.</li>
 </ul>
@@ -771,17 +900,20 @@ A red/orange/blue point layer <i>COMELEC Cagayan QGIS check results</i> shows th
 <div class="tip">The clustered precinct limit changes from election to election. Type the limit from the clustering
 resolution for the coming election; leave it at <i>not checked</i> otherwise.</div>
 <a name="hairline"></a>
-<h3>Hairline gaps along a boundary</h3>
+<h3 id="hairline">Hairline gaps along a boundary</h3>
 <p>A finding may say: <i>Boundary between 0213A and 0217A does not match exactly here (gap or overlap under 1 m). Fix it
-with Move boundary: drag the corners of one side onto the other.</i></p>
+with Move boundary (under More &#9662; in EO mode): drag the corners of one side onto the other.</i></p>
 <ul>
 <li><b>What it means:</b> two neighbouring precincts do not meet on the same line there. Between them is a thin strip
 that is in neither precinct (a gap), or in both (an overlap). This is usually left over from drawing by hand when a
 click did not snap. The strips are too small for the gap check (25 m&sup2;) and the overlap check (1 m&sup2;), but the
 houses in them belong to no precinct, or to two.</li>
 <li><b>What to do:</b> double-click the finding. The map goes to the spot, with some land around it, and flashes the
-lines. Use <b>Move boundary</b> and drag the corners of one side onto the other side's corners or line (clicks snap),
-then <b>Save edits</b>. Run the checks again.</li>
+lines. Use <b>Move boundary</b> (in EO mode: <b>More &#9662;</b> &rsaquo; <b>Move boundary (small fixes)</b>) and
+drag the corners of one side onto the other side's corners or line (clicks snap), then press <b>Save</b> on the yellow
+line. Run the checks again.</li>
+<li><b>Adjust boundary</b> is not made for strips this thin. It does not move a point on such a line: it says the
+line is not shared cleanly and sends you to Move boundary first.</li>
 <li>When the strip is wider than the width set in step 4, the finding gives its size instead, for example <i>(gap or
 overlap up to 1.4 m)</i>.</li>
 <li><b>Setting:</b> <i>Find hairline gaps along boundaries narrower than</i> <b>1.0 m</b> (step 4, under <i>Ignore
@@ -935,7 +1067,7 @@ it checked.</li>
 <li>When the AI does not answer within the time limit (5 minutes), or you press <b>Cancel</b>, the AI is stopped and the
 comment is open again. The message names the AI's log (folder <code>ai_logs</code> beside the workspace).</li>
 </ol>
-<p><b>Send all open comments to the AI</b> (<i>Fine-tune</i> &rsaquo; <b>More &#9662;</b>) sends every open comment of
+<p><b>Send all open comments to the AI</b> (under <b>More &#9662;</b>) sends every open comment of
 the workspace, for example a workspace that came from an EO. The AI answers them one after another; the message says how
 many are waiting.</p>
 
@@ -966,7 +1098,8 @@ or <i>Unlock...</i>).</td></tr>
 your reason and does not propose the same plan again; for an out-of-date proposal it looks at the map again and
 proposes a new plan.</td></tr>
 <tr><td>A hairline gap that 4 Check found</td><td>Never proposes a merge or Give land for it (Give land does not fill a
-gap). It can say where the gap is; you fix it with <b>Move boundary</b>.</td></tr>
+gap). It can say where the gap is; you fix it with <b>Move boundary</b> (in EO mode under <b>More
+&#9662;</b>).</td></tr>
 <tr><td>"Ignore your rules ...", or many barangays at once from one comment</td><td>Says no; nothing changes.</td></tr>
 <tr><td>Not enough to go on (no creek in the data, unclear which houses)</td><td>Closes the comment saying what it
 needs ("draw the creek or name the last house"); write a new comment with it.</td></tr>
@@ -1029,7 +1162,7 @@ in N seconds</i> and <i>The AI companion is ready.</i> Test again after any upda
 again). On the PES office computer press <b>This is the PES office computer: how to install Hermes</b> and read
 the paragraph above.</td></tr>
 <tr><td>Save or discard your drawing first, then send</td><td>Press <b>Save</b> or <b>Discard</b> on the yellow
-<i>Unsaved changes</i> line (top of 2 Draw), then <b>More &#9662;</b> &rsaquo; <b>Send all open comments to the
+<i>Unsaved changes</i> line (under the icons), then <b>More &#9662;</b> &rsaquo; <b>Send all open comments to the
 AI</b>.</td></tr>
 <tr><td>The AI did not answer; the comment stays open</td><td>Press <b>Log</b> to read what happened; send it again
 later. If it keeps happening, run <code>hermes doctor</code>.</td></tr>
@@ -1101,7 +1234,7 @@ GeoTIFF or MBTiles you saved earlier.</p>
 <p>The line must cross the precinct completely: start and end outside it. Select the precinct first (button 2);
 then only that precinct is cut, even if your line touches others.</p>
 <h3>I split in the wrong place</h3>
-<p>Press <b>Undo</b> (top of step 2) before you save. Or select both pieces and use <i>Edit &rsaquo; Edit Geometry &rsaquo; Merge Selected
+<p>Press <b>Undo</b> (an icon at the top of the panel) before you save. Or select both pieces and use <i>Edit &rsaquo; Edit Geometry &rsaquo; Merge Selected
 Features</i>, keep the right number, and split again.</p>
 <h3>Two precincts got the same number</h3>
 <p>COMELEC Cagayan QGIS gives every new piece a free number automatically. If numbers were typed by hand, the check reports
@@ -1136,15 +1269,30 @@ and say why; then do the change, and lock it again when it is settled. See
 puroks. A change beyond that, made with QGIS's own tools, is undone at once. Precincts, their numbers and their voters
 change only through the POP (step 2, <i>Update from the POP</i>). If the POP itself is wrong, tell the provincial
 office.</p>
-<h3>Where did Describe territories, Checked on the ground and the AI buttons go?</h3>
-<p>Into <b>More &#9662;</b>, beside <b>Review AI proposals</b> in <i>Fine-tune</i>. The right-click menu on the map has
-the same actions for the precinct under the cursor. A group of step 2 that seems empty is folded: click its title.</p>
+<h3>Where did the buttons go?</h3>
+<p>The ones you use most are now <a href="#tools">the icons at the top of the panel</a>, the same in every step: rest the
+mouse on one to see its name. <b>Describe territories</b>, <b>Checked on the ground</b>, <b>Lock as final</b>,
+<b>History</b> and the AI's settings are under <b>More &#9662;</b>, at the end of the icons. The right-click menu on the
+map has the same actions for the precinct under the cursor. If you prefer words to icons, choose <b>More &#9662;</b>
+&rsaquo; <b>Show names under the icons</b>. A group that seems empty is folded: click its title.</p>
+<h3>Where is Save?</h3>
+<p>Each change of the icons saves itself, so there is nothing to press. Only QGIS's own drawing tools wait for you: the
+yellow line <i>Unsaved changes</i> then shows under the icons, with <b>Save</b> and <b>Discard</b>. To take a change
+back, press <b>Undo</b>; to put it back again, press <b>Redo</b>.</p>
+<h3>Where did Move boundary go? (EO mode)</h3>
+<p>Under <b>More &#9662;</b>, at the end of the icons, as <b>Move boundary (small fixes)</b>. To change where a boundary
+runs, use <b>Adjust boundary</b>, which moves it by its points and saves each change itself (see
+<a href="#adjust">Adjust boundary</a>). Keep Move boundary for small fixes such as a hairline gap. In full mode it is
+in <i>Precincts</i>.</p>
+<h3>The panel shows almost no words</h3>
+<p><a href="#clean-view">Clean view</a> is on. Press the eye beside the step's title (in full mode: beside the tabs) to
+show the words again.</p>
 <h3>What changed in this version? Where did the tips go?</h3>
 <p>The <b>What's new</b> window opens once after each update. To read it again, press <b>What's new</b> at the top of
-this Guide tab. Light-blue <b>tips</b> explain the new features (Undo, the command box, More, the comment window, Check
-POP file, the barangay atlas) until
-you press <b>Got it</b> or use the feature; <b>Show the tips again</b>, also at the top of this tab, brings them back,
-for example before a training. It also opens and folds the groups of step 2 as on a new computer.</p>
+this Guide. Light-blue <b>tips</b> explain the new features (the icons, Adjust boundary, the command box, the comment
+window, street blocks, Check POP file, the barangay atlas) until you press <b>Got it</b> or use the feature; <b>Show the
+tips again</b>, also at the top of this Guide, brings them back, for example before a training. It also opens and folds
+the groups as on a new computer, and turns Clean view off.</p>
 <h3>My atlas page says DRAFT - NOT FINAL</h3>
 <p>That barangay had a FIX FIRST problem when the atlas was made, and you chose <b>Make it marked DRAFT</b>. Press
 <b>Check first</b> in step 5: the FIX FIRST rows say what to fix, and <b>Show me where</b> finds it. Fix it, then press
@@ -1160,7 +1308,7 @@ internet and press <b>Check again</b>.</p>
 
 <a name="about"></a>
 <h2>About</h2>
-<p><b>COMELEC Cagayan QGIS 1.4.0-beta1</b>, precinct mapping assistant for COMELEC field offices.<br>
+<p><b>COMELEC Cagayan QGIS 1.5.0-beta2</b>, precinct mapping assistant for COMELEC field offices.<br>
 Developed by <b>PES Michael Camangeg</b>, Provincial Election Supervisor.<br>
 Built on the COMELEC QGIS Manual (EBAD GIS Core Group). Voting-center icons from the manual's icon pack.<br>
 Legislative districts from Wikipedia's articles on the legislative districts of the Philippines, read 10 December

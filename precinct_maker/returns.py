@@ -316,7 +316,7 @@ def make_return(ws, folder=None, day=None, with_atlas=True):
     reviewed), "returned_at"}."""
     from .kit import addon_version, slug
     if unsaved(ws):
-        raise ValueError("Save the unsaved changes first (Save edits), then press Send back again")
+        raise ValueError("Save the unsaved changes first (Save on the yellow line), then press Send back again")
     rows = changes(ws)
     atl = newest_atlas(ws) if with_atlas else None
     st = locks.stages(ws)

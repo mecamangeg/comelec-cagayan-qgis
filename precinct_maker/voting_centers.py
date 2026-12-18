@@ -18,6 +18,7 @@ barangay of the workspace.
   unplaced(ws)                      1.4.0: the POP's voting centers with no point yet ("not on the map yet"); the atlas
                                     prints them in its table only
   place(ws, name, point)            1.4.0: put one of them on the map (the add-on's own edit: EO mode keeps it)
+  check_place(ws, name, point)      1.5.0: can it stand there? (its POP name, the barangay it would stand in)
 The POP's names are kept as they are (they must match COMELEC's records); the barangay where a school really stands
 comes from its point.
 """
@@ -27,7 +28,7 @@ import re
 from qgis.core import QgsExpressionContextUtils, QgsFeature, QgsMapLayer, QgsProject, QgsVectorLayer
 
 from . import pop_table
-from .compat import log_text
+from .compat import log_text, roll_back
 from .precincts import _txt, brgy_key
 
 LIST_NAME = "Voting center list (COMELEC Cagayan QGIS)"   # the form's searchable list (a layer kept in memory)
@@ -220,14 +221,11 @@ def unplaced(ws, catalog=None):
             for n, name in sorted(cat.pop_only.items())]
 
 
-def place(ws, name, point):
-    """Put a voting center of the POP that has no point yet at `point` (a QgsPointXY in the layer's CRS): a new point
-    named as the POP spells it, with the region, town and barangay of the barangay it stands in (1.4.0, "Move a voting
-    center places it"). The add-on's own edit command, so the EO-mode guard keeps it; saved. Refuses, in plain words,
-    a name that already has a point or is not one of the POP's, and a point outside the town. Returns the point's
-    fid."""
+def check_place(ws, name, point):
+    """Can place() put voting center `name` at `point` (a QgsPointXY in the layer's CRS)? (its name as the POP spells
+    it, the barangay it would stand in: a feature). Refuses, in plain words, a name that already has a point or is not
+    one of the POP's, and a point outside the town. Nothing changes."""
     from qgis.core import QgsGeometry
-    from . import schema
     cat = Catalog(ws)
     n = norm(name)
     if n in cat.points:
@@ -239,6 +237,18 @@ def place(ws, name, point):
     if b is None:
         raise ValueError("That place is outside the town's barangays: put the voting center where it stands, inside "
                          "the area")
+    return cat.pop_only[n], b
+
+
+def place(ws, name, point):
+    """Put a voting center of the POP that has no point yet at `point` (a QgsPointXY in the layer's CRS): a new point
+    named as the POP spells it, with the region, town and barangay of the barangay it stands in (1.4.0, "Move a voting
+    center places it"). The add-on's own edit command, so the EO-mode guard keeps it; saved. Refuses as check_place()
+    does. Returns the point's fid."""
+    from qgis.core import QgsGeometry
+    from . import schema
+    pop_name, b = check_place(ws, name, point)
+    n, g = norm(pop_name), QgsGeometry.fromPointXY(point)
     lyr = ws.voting_centers
     if not lyr.isEditable() and not lyr.startEditing():
         raise RuntimeError("The voting centers layer cannot be edited (read-only file?)")
@@ -246,13 +256,15 @@ def place(ws, name, point):
     for k, *_ in schema.ADMIN + schema.BRGY:
         if lyr.fields().indexOf(k) >= 0 and b.fields().indexOf(k) >= 0:
             f[k] = b[k]
-    f["VC_NAME"] = cat.pop_only[n]
+    f["VC_NAME"] = pop_name
     f.setGeometry(g)
-    lyr.beginEditCommand(f"COMELEC Cagayan QGIS: place voting center {cat.pop_only[n]}")
+    lyr.beginEditCommand(f"COMELEC Cagayan QGIS: place voting center {pop_name}")
     lyr.addFeature(f)
     lyr.endEditCommand()
     if not lyr.commitChanges(False):
-        raise RuntimeError(f"Saving failed: {lyr.commitErrors()}")
+        errors = lyr.commitErrors()
+        roll_back(lyr, False)                # nothing half-placed is left waiting to be saved
+        raise RuntimeError(f"Saving failed: {errors}")
     lyr.reload()
     refresh(ws)
     return next((v.id() for v in lyr.getFeatures() if norm(v["VC_NAME"]) == n), None)

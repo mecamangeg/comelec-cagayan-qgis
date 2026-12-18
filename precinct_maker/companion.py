@@ -343,7 +343,7 @@ def _gate(plan):
         raise ValueError("Only the person who walked the ground marks a precinct as checked: reject this comment and "
                          "say how (right-click the precinct, then Checked on the ground)")
     if plan.action == "undo":
-        raise ValueError("Undo is the PES's own button (2 Draw, Undo): the AI never proposes it")
+        raise ValueError("Undo is the PES's own button (at the top of the panel): the AI never proposes it")
     if plan.action == "give":
         raise ValueError("Land for a precinct is proposed with propose_area (the area drawn)")
     if plan.action in ("lock", "unlock"):

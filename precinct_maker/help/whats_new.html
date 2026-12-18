@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>What's new in COMELEC Cagayan QGIS 1.4.0-beta1</title>
+<title>What's new in COMELEC Cagayan QGIS 1.5.0-beta2</title>
 <style>
 body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1b1b1b; }
 h1 { color: #0b3d91; font-size: 15pt; margin-bottom: 2px; }
@@ -13,7 +13,69 @@ th { background-color: #eef2f8; }
 </style>
 </head>
 <body>
-<h1>What's new in 1.4.0-beta1</h1>
+<h1>What's new in 1.5.0-beta2</h1>
+<h2>New in 1.5.0-beta2: the tools are icons at the top</h2>
+<p>The tools you use most are now icons at the top of the panel, in the same place in every step.</p>
+<ul>
+<li><b>Rest the mouse on an icon</b> to see its name and what it does. The green line under the icons says which tool is
+on and what to do next.</li>
+<li><b>Press H for the hand</b>, to move the map. Press <b>H</b> again to go back to your tool, with the same
+precinct.</li>
+<li><b>Each change saves itself, as one step.</b> There is no Save icon. In EO mode this now includes moving or placing
+a voting center, adding a sitio or purok, and the Edit attributes form.</li>
+<li><b>Undo and Redo</b> are the last two icons. <b>Redo is new</b>: it puts back what Undo took back, even after you
+close and reopen QGIS. Undo no longer asks first when Redo can put the change back.</li>
+<li>The other actions are under <b>More &#9662;</b>, at the end of the icons. If you prefer words, choose <b>Show names
+under the icons</b> there.</li>
+</ul>
+<h2>New in 1.5.0-beta2: a tidier step, and Clean view</h2>
+<ul>
+<li>In EO mode each step has one row: the arrows go to the step before and after, and the (i)
+<img src="qrc:/images/themes/default/mActionPropertiesWidget.svg" width="16" height="16"> goes back to the status card.
+<b>About this step</b> and <b>Voting centers to place</b> are one line each: click one to open it.</li>
+<li><b>Clean view</b>: press the eye <img src="../icons/clean_view.svg" width="16" height="16"> to hide the words and keep
+the tools. Press it again to show the words.</li>
+<li>Full mode has the same icons, with Merge, Change number and Comment for the AI. They are no longer in
+<i>Fine-tune</i>.</li>
+<li>With a tool on, the panel now fits a small laptop screen.</li>
+</ul>
+<p>See the Guide, <i>The tools: the icons at the top of the panel</i>.</p>
+<p><b>Fixed:</b></p>
+<ul>
+<li>QGIS 4.4 closed when a split was undone and then done again (Ctrl+Z, then Ctrl+Shift+Z).</li>
+<li>QGIS could close when a map tool was still on after its map was closed.</li>
+<li><b>Show</b> in Needs your attention, and some links to the Guide, did nothing when the status card or step 3 or 7
+was open.</li>
+<li>After Run checks or Make the atlas, the panel could say "Unsaved changes" when nothing had changed.</li>
+<li>On a narrow panel, the lists in steps 2, 3 and 5 cut names and findings short. Their words now go on to the next
+line, and what changed or what was found gets the most room.</li>
+</ul>
+<h2>New in 1.5.0-beta1: Adjust boundary</h2>
+<p>A new way to change where a precinct's boundary runs, by its points. Press <b>Adjust boundary</b>
+<img src="../icons/adjust_boundary.svg" width="16" height="16"> (or right-click a precinct, <b>Adjust its boundary</b>),
+then choose the precinct in the list or click it on the map. Its boundary shows two kinds of point:</p>
+<ul>
+<li><b>Anchor points</b> (blue squares) are the main points: where precincts meet, where a boundary meets the barangay
+line, and the points that keep the precinct a shape. Drag them; they are never removed, and every precinct keeps at
+least 3.</li>
+<li><b>Bend points</b> (white dots with a blue ring) bend a side. Click a side to add one; drag it; right-click it,
+<b>Remove point</b> (or rest the mouse on it and press Delete), to take it away.</li>
+</ul>
+<ul>
+<li>Drag a point and hold still: the land the precinct gains is green, the land it gives is red, and the label by the
+cursor says how much. Release: the change is done and saved as one step, with <b>Undo</b> in the message. The
+neighbours follow, so there is no gap and no overlap, and the territory descriptions are written again.</li>
+<li>A big change asks <b>Keep</b> or <b>Undo</b> first: a voting center or sitio changing precinct, or a precinct
+gaining or losing more than a quarter of its land.</li>
+<li>A change that can't be done springs back, marks the spot and says why. Points stop at the barangay line. New
+lines follow a road where one fits.</li>
+<li>In EO mode, Move boundary is now under <b>More &#9662;</b> as <b>Move boundary (small fixes)</b>, for hairline
+gaps. In full mode it is in <i>Precincts</i>.</li>
+</ul>
+<p>See the Guide, <i>Adjust boundary: anchor points and bend points</i>.</p>
+<p><b>Fixed:</b> in a barangay with street blocks, a change that reaches the barangay line no longer touches a precinct
+locked as final in the barangay next door. Before, <i>4 Check</i> then said that precinct had changed after it was
+locked, and Undo did not clear it.</p>
 <h2>New in 1.4.0-beta1: EO mode and full mode</h2>
 <ul>
 <li>Every computer is now in <b>EO mode</b> unless the provincial office's <b>key file</b> is installed. In EO mode

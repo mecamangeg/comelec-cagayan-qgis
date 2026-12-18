@@ -11,9 +11,9 @@ from qgis.core import Qgis, QgsTextFormat
 from qgis.PyQt.QtGui import QColor, QFont
 
 try:  # PyQt6 / QGIS 4
-    from qgis.PyQt.QtGui import QAction  # noqa: F401
+    from qgis.PyQt.QtGui import QAction, QShortcut  # noqa: F401
 except ImportError:  # PyQt5 / QGIS 3
-    from qgis.PyQt.QtWidgets import QAction  # noqa: F401
+    from qgis.PyQt.QtWidgets import QAction, QShortcut  # noqa: F401
 
 QGIS_INT = Qgis.QGIS_VERSION_INT
 
@@ -66,6 +66,29 @@ def log_warning(text):
     """One line in QGIS's log (the COMELEC Cagayan QGIS tab): something went wrong that does not stop the work."""
     from qgis.core import Qgis, QgsMessageLog
     QgsMessageLog.logMessage(log_text(text), "COMELEC Cagayan QGIS", Qgis.MessageLevel.Warning)
+
+
+def drop_redo(stack):
+    """Forget what an undo stack's Redo would put back; Qt has no call for it. A step marked obsolete is pushed: the
+    push removes the undone steps, and Qt deletes the obsolete step at once (QgsVectorLayer.destroyEditCommand does
+    the same)."""
+    if stack is None or not stack.canRedo():
+        return
+    try:  # PyQt6 / QGIS 4
+        from qgis.PyQt.QtGui import QUndoCommand
+    except ImportError:  # PyQt5 / QGIS 3
+        from qgis.PyQt.QtWidgets import QUndoCommand
+    step = QUndoCommand()
+    step.setObsolete(True)
+    stack.push(step)
+
+
+def roll_back(lyr, stop=True):
+    """Drop a layer's unsaved edits for good. When the layer stays ready to edit (`stop` False), QGIS would keep them
+    for its Redo, and the panel's Redo would offer an edit that could not be saved, or was refused."""
+    done = lyr.rollBack(stop)
+    drop_redo(lyr.undoStack())
+    return done
 
 
 def log_text(text):

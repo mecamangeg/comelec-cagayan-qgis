@@ -24,8 +24,8 @@ its fields follow the COMELEC manual, and the kits' forms depend on them.
   lock(ws, prc, note="", step=None)  unlock(ws, prc, reason, step=None)
   undone(ws, step, label="")         after Undo of `step`: its locks go (logged), its unlocks come back
   undo_conflicts(ws, sid) -> [prc]   final precincts that Undo of entry `sid` would change (Undo is refused)
-  undo_preview(ws, sid)              {"conflicts", "unlocks", "relocks"}: the same, and the locks that Undo removes
-                                     or puts back
+  undo_preview(ws, sid)              {"conflicts", "unlocks", "relocks", "locks"}: the same, the locks that Undo
+                                     removes or puts back, and whether that step made or removed any
   changed(ws) -> [(row, feature or None)]   final precincts that differ from how they were locked (4 Check)
   as_locked(ws, numbers) -> held     before Import POP writes the POP's values onto final precincts (8 December):
                                      {number: {"before", "locked_at", "follow"}}; follow: still as locked
@@ -378,14 +378,17 @@ def undone(ws, step, label="", log_it=True, signatures=None):
 def undo_preview(ws, sid):
     """What Undo of entry `sid` (snapshots) means for the final precincts: {"conflicts": the final precincts it would
     change (Undo is then refused), "unlocks": those it unlocks (that step locked them), "relocks": those it locks
-    again}. One read of the lock tables; the saved copy is read only when another lock could be in the way."""
+    again, "locks": did that step make or remove a lock, also one unlocked by hand since? Redo does not put such a step
+    back}. One read of the lock tables; the saved copy is read only when another lock could be in the way."""
     t = _load(getattr(ws, "gpkg", None))
     final = _locked(t[TABLE])
     step = str(sid)
     unlocks = sorted(n for n, r in final.items() if r["STEP"] == step)
     relocks = sorted({e["PRC_NO"] for e in t[LOG] if e["UNLOCK_STEP"] == step and not e["UNDONE"]} - set(final))
     others = {n: r for n, r in final.items() if r["STEP"] != step}
-    return {"conflicts": _conflicts(ws, sid, others) if others else [], "unlocks": unlocks, "relocks": relocks}
+    logged = any(step in (e["STEP"], e["UNLOCK_STEP"]) for e in t[LOG])
+    return {"conflicts": _conflicts(ws, sid, others) if others else [], "unlocks": unlocks, "relocks": relocks,
+            "locks": bool(unlocks or relocks or logged)}
 
 
 def undo_conflicts(ws, sid):

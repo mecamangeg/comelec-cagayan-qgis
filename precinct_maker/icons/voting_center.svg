@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- a ballot going into a ballot box -->
+  <path d="M7.5 1.5 h9 v9.5 h-9 z" fill="#fff" stroke="#555753" stroke-linejoin="round"/>
+  <path d="M9.6 6.2 l1.9 1.9 l3.2 -3.6" fill="none" stroke="#5a8c5a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.5 10.5 h19 v11 h-19 z" fill="#9bc1e6" stroke="#555753" stroke-linejoin="round"/>
+  <path d="M2.5 10.5 h19 v3.2 h-19 z" fill="#6d97c4" stroke="#555753" stroke-linejoin="round"/>
+  <path d="M6.5 12.1 h11" stroke="#2e3436" stroke-width="1.6" stroke-linecap="round"/>
+</svg>
